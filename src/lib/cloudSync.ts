@@ -1,12 +1,19 @@
-import type { TestDocument } from '../../shared/types';
+import type { AppSettings, TestDocument } from '../../shared/types';
 import { apiUrl } from './googleAuth';
-import { sortTestsByRecent } from './storage';
+import { normalizeSettings, sortTestsByRecent } from './storage';
 
 export interface CloudFetchResult {
   cloudEnabled: boolean;
   hasCloudState: boolean;
   needsReauth?: boolean;
   tests: TestDocument[];
+}
+
+export interface CloudSettingsResult {
+  cloudEnabled: boolean;
+  hasCloudSettings: boolean;
+  needsReauth?: boolean;
+  settings: AppSettings | null;
 }
 
 export async function fetchCloudTests(): Promise<CloudFetchResult | null> {
@@ -39,6 +46,46 @@ export async function saveCloudTests(tests: TestDocument[]): Promise<boolean> {
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tests }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchCloudSettings(): Promise<CloudSettingsResult | null> {
+  try {
+    const res = await fetch(apiUrl('/api/settings'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    const data = JSON.parse(text) as {
+      cloudEnabled?: boolean;
+      hasCloudSettings?: boolean;
+      needsReauth?: boolean;
+      settings?: Partial<AppSettings> | null;
+    };
+    return {
+      cloudEnabled: Boolean(data.cloudEnabled),
+      hasCloudSettings: Boolean(data.hasCloudSettings),
+      needsReauth: Boolean(data.needsReauth) || res.status === 401,
+      settings: data.settings ? normalizeSettings(data.settings) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudSettings(settings: AppSettings): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl('/api/settings'), {
+      method: 'PUT',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings }),
     });
     return res.ok;
   } catch {

@@ -61,6 +61,7 @@ export interface AppSettings {
   geminiModel: GeminiModelId;
   defaultMode: TestMode;
   readAloud: boolean;
+  questionFontScale: number;
 }
 
 export interface ParsePdfResponse {

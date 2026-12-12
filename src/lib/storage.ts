@@ -2,6 +2,7 @@ import type { AppSettings, AuthUser, TestDocument, TestProgress } from '../../sh
 
 const TESTS_STORAGE_PREFIX = 'magenta:tests:v2:';
 const SETTINGS_STORAGE_KEY = 'magenta:settings:v1';
+const USER_SETTINGS_PREFIX = 'magenta:settings:v2:';
 const USER_STORAGE_KEY = 'magenta:user:v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -9,6 +10,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geminiModel: 'gemini-3.5-flash-lite',
   defaultMode: 'test',
   readAloud: false,
+  questionFontScale: 1,
 };
 
 export function loadUser(): AuthUser | null {
@@ -41,28 +43,44 @@ export function saveUser(user: AuthUser | null): void {
   }
 }
 
-export function loadSettings(): AppSettings {
+export function normalizeSettings(parsed: Partial<AppSettings> | null | undefined): AppSettings {
+  if (!parsed || typeof parsed !== 'object') return DEFAULT_SETTINGS;
+  const rawScale =
+    typeof parsed.questionFontScale === 'number' && Number.isFinite(parsed.questionFontScale)
+      ? Math.min(1.5, Math.max(0.75, parsed.questionFontScale))
+      : 1;
+  return {
+    theme: parsed.theme === 'dark' ? 'dark' : 'light',
+    geminiModel:
+      parsed.geminiModel === 'gemini-3.5-flash'
+        ? 'gemini-3.5-flash'
+        : 'gemini-3.5-flash-lite',
+    defaultMode: parsed.defaultMode === 'practice' ? 'practice' : 'test',
+    readAloud: Boolean(parsed.readAloud),
+    questionFontScale: rawScale,
+  };
+}
+
+export function loadSettings(userId?: string): AppSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const raw = userId
+      ? localStorage.getItem(`${USER_SETTINGS_PREFIX}${userId}`) ??
+        localStorage.getItem(SETTINGS_STORAGE_KEY)
+      : localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
-      theme: parsed.theme === 'dark' ? 'dark' : 'light',
-      geminiModel:
-        parsed.geminiModel === 'gemini-3.5-flash'
-          ? 'gemini-3.5-flash'
-          : 'gemini-3.5-flash-lite',
-      defaultMode: parsed.defaultMode === 'practice' ? 'practice' : 'test',
-      readAloud: Boolean(parsed.readAloud),
-    };
+    return normalizeSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
-export function saveSettings(settings: AppSettings): void {
+export function saveSettings(settings: AppSettings, userId?: string): void {
   try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    const serialized = JSON.stringify(settings);
+    if (userId) {
+      localStorage.setItem(`${USER_SETTINGS_PREFIX}${userId}`, serialized);
+    }
+    localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
   } catch {
     // Ignore storage quota errors
   }

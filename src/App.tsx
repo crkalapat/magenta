@@ -19,7 +19,9 @@ import {
 } from './lib/storage';
 import {
   clearCloudSession,
+  fetchCloudSettings,
   fetchCloudTests,
+  saveCloudSettings,
   saveCloudTests,
 } from './lib/cloudSync';
 import { apiUrl, getGoogleClientId } from './lib/googleAuth';
@@ -36,7 +38,10 @@ export const App: React.FC = () => {
     const initialUser = loadUser();
     return initialUser ? loadTests(initialUser.id) : [];
   });
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const initialUser = loadUser();
+    return loadSettings(initialUser?.id);
+  });
   const [activeTestId, setActiveTestId] = useState<string | null>(null);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
   const [launchModeOverride, setLaunchModeOverride] = useState<TestMode | null>(null);
@@ -46,6 +51,7 @@ export const App: React.FC = () => {
   const [serverGoogleClientId, setServerGoogleClientId] = useState('');
   const cloudSyncReadyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const settingsSyncTimerRef = useRef<number | null>(null);
 
   const syncCloudNow = useCallback((nextTests: TestDocument[]) => {
     if (!cloudSyncReadyRef.current) return;
@@ -67,7 +73,18 @@ export const App: React.FC = () => {
     }, 250);
   }, []);
 
-  // Load cloud tests whenever signed in (cloud is source of truth once initialized so deletions sync across devices)
+  const scheduleSettingsCloudSync = useCallback((nextSettings: AppSettings) => {
+    if (!cloudSyncReadyRef.current) return;
+    if (settingsSyncTimerRef.current) {
+      window.clearTimeout(settingsSyncTimerRef.current);
+    }
+    settingsSyncTimerRef.current = window.setTimeout(() => {
+      settingsSyncTimerRef.current = null;
+      void saveCloudSettings(nextSettings);
+    }, 250);
+  }, []);
+
+  // Load cloud tests & settings whenever signed in (cloud is source of truth once initialized)
   useEffect(() => {
     if (!user || user.isLocalDev) {
       cloudSyncReadyRef.current = false;
@@ -76,34 +93,55 @@ export const App: React.FC = () => {
 
     let active = true;
     const pullFromCloud = () => {
-      void fetchCloudTests().then((result) => {
-        if (!active || !result || !result.cloudEnabled || result.needsReauth) {
-          cloudSyncReadyRef.current = false;
-          return;
-        }
+      void Promise.all([fetchCloudTests(), fetchCloudSettings()]).then(
+        ([testsResult, settingsResult]) => {
+          if (
+            !active ||
+            !testsResult ||
+            !testsResult.cloudEnabled ||
+            testsResult.needsReauth
+          ) {
+            cloudSyncReadyRef.current = false;
+            return;
+          }
 
-        cloudSyncReadyRef.current = true;
+          cloudSyncReadyRef.current = true;
 
-        if (result.hasCloudState) {
-          // Cloud is authoritative — reflects additions, edits, and deletions from all devices
-          saveTests(user.id, result.tests);
-          setTests(result.tests);
-        } else {
-          // First time syncing this account to cloud: push any existing local tests up once
-          setTests((prev) => {
-            if (prev.length > 0) {
-              void saveCloudTests(prev);
+          if (testsResult.hasCloudState) {
+            saveTests(user.id, testsResult.tests);
+            setTests(testsResult.tests);
+          } else {
+            setTests((prev) => {
+              if (prev.length > 0) {
+                void saveCloudTests(prev);
+              }
+              return prev;
+            });
+          }
+
+          if (settingsResult && settingsResult.cloudEnabled && !settingsResult.needsReauth) {
+            if (settingsResult.hasCloudSettings && settingsResult.settings) {
+              saveSettings(settingsResult.settings, user.id);
+              setSettings(settingsResult.settings);
+            } else {
+              setSettings((prev) => {
+                void saveCloudSettings(prev);
+                return prev;
+              });
             }
-            return prev;
-          });
+          }
         }
-      });
+      );
     };
 
     pullFromCloud();
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && !syncTimerRef.current) {
+      if (
+        document.visibilityState === 'visible' &&
+        !syncTimerRef.current &&
+        !settingsSyncTimerRef.current
+      ) {
         pullFromCloud();
       }
     };
@@ -183,6 +221,7 @@ export const App: React.FC = () => {
     saveUser(signedInUser);
     setUser(signedInUser);
     setTests(loadTests(signedInUser.id));
+    setSettings(loadSettings(signedInUser.id));
     setActiveTestId(null);
     setEditingTestId(null);
   }, []);
@@ -192,6 +231,10 @@ export const App: React.FC = () => {
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
+    }
+    if (settingsSyncTimerRef.current) {
+      window.clearTimeout(settingsSyncTimerRef.current);
+      settingsSyncTimerRef.current = null;
     }
     void clearCloudSession();
     saveUser(null);
@@ -204,10 +247,14 @@ export const App: React.FC = () => {
     setShowSettings(false);
   }, []);
 
-  const handleUpdateSettings = useCallback((next: AppSettings) => {
-    setSettings(next);
-    saveSettings(next);
-  }, []);
+  const handleUpdateSettings = useCallback(
+    (next: AppSettings) => {
+      setSettings(next);
+      saveSettings(next, user?.id);
+      scheduleSettingsCloudSync(next);
+    },
+    [user, scheduleSettingsCloudSync]
+  );
 
   const handleToggleTheme = useCallback(() => {
     setSettings((prev) => {
@@ -215,10 +262,11 @@ export const App: React.FC = () => {
         ...prev,
         theme: prev.theme === 'dark' ? 'light' : 'dark',
       };
-      saveSettings(next);
+      saveSettings(next, user?.id);
+      scheduleSettingsCloudSync(next);
       return next;
     });
-  }, []);
+  }, [user, scheduleSettingsCloudSync]);
 
   const handleOpenTest = useCallback(
     (testId: string) => {

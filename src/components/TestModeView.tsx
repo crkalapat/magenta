@@ -72,18 +72,29 @@ function getChoiceTextSizeClass(choices: Question['choices'], isLandscape: boole
   }
 }
 
-function getPromptTextSizeClass(prompt: string, isLandscape: boolean): string {
+function getPromptTypography(
+  prompt: string,
+  isLandscape: boolean
+): { fontSize: string; lineHeight: number } {
   const cleanLen = prompt.replace(/\$|\\dfrac|\\frac|\\times|\\div|\\text|\\quad|\\underline|\\hspace\{[^}]*\}/g, '').length;
   const lineCount = prompt.split('\n').length;
 
   if (isLandscape) {
-    if (cleanLen <= 28 && lineCount <= 2) return 'text-[clamp(2rem,3.6vw,3.35rem)] leading-[1.25]';
-    if (cleanLen <= 95 && lineCount <= 3) return 'text-[clamp(1.45rem,2.35vw,2.2rem)] leading-[1.38]';
-    return 'text-[clamp(1.2rem,1.85vw,1.72rem)] leading-[1.45]';
+    if (cleanLen <= 28 && lineCount <= 2) {
+      return { fontSize: 'clamp(2rem, 3.6vw, 3.35rem)', lineHeight: 1.25 };
+    }
+    if (cleanLen <= 95 && lineCount <= 3) {
+      return { fontSize: 'clamp(1.45rem, 2.35vw, 2.2rem)', lineHeight: 1.38 };
+    }
+    return { fontSize: 'clamp(1.2rem, 1.85vw, 1.72rem)', lineHeight: 1.45 };
   } else {
-    if (cleanLen <= 28 && lineCount <= 2) return 'text-[clamp(1.7rem,5.4vw,2.65rem)] leading-[1.25]';
-    if (cleanLen <= 95 && lineCount <= 3) return 'text-[clamp(1.25rem,3.8vw,1.8rem)] leading-[1.38]';
-    return 'text-[clamp(1.06rem,3.1vw,1.42rem)] leading-[1.42]';
+    if (cleanLen <= 28 && lineCount <= 2) {
+      return { fontSize: 'clamp(1.7rem, 5.4vw, 2.65rem)', lineHeight: 1.25 };
+    }
+    if (cleanLen <= 95 && lineCount <= 3) {
+      return { fontSize: 'clamp(1.25rem, 3.8vw, 1.8rem)', lineHeight: 1.38 };
+    }
+    return { fontSize: 'clamp(1.06rem, 3.1vw, 1.42rem)', lineHeight: 1.42 };
   }
 }
 
@@ -409,8 +420,11 @@ export const TestModeView: React.FC<TestModeViewProps> = ({
     [question, isLandscape]
   );
 
-  const promptTextClass = useMemo(
-    () => (question ? getPromptTextSizeClass(question.prompt, isLandscape) : ''),
+  const promptTypography = useMemo(
+    () =>
+      question
+        ? getPromptTypography(question.prompt, isLandscape)
+        : { fontSize: '1.5rem', lineHeight: 1.38 },
     [question, isLandscape]
   );
 
@@ -538,8 +552,12 @@ export const TestModeView: React.FC<TestModeViewProps> = ({
       )}
 
       <div
-        className={`font-semibold ${promptTextClass}`}
-        style={{ color: 'var(--text-primary)' }}
+        className="font-semibold"
+        style={{
+          color: 'var(--text-primary)',
+          fontSize: `calc(${promptTypography.fontSize} * ${settings.questionFontScale})`,
+          lineHeight: promptTypography.lineHeight,
+        }}
       >
         <MathText text={question.prompt} />
       </div>

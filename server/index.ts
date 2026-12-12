@@ -99,10 +99,18 @@ app.post('/api/auth/logout', (_req, res) => {
 });
 
 app.get('/api/tests', (_req, res) => {
-  res.json({ cloudEnabled: false, tests: [] });
+  res.json({ cloudEnabled: false, hasCloudState: false, tests: [] });
 });
 
 app.put('/api/tests', (_req, res) => {
+  res.json({ cloudEnabled: false, saved: false });
+});
+
+app.get('/api/settings', (_req, res) => {
+  res.json({ cloudEnabled: false, hasCloudSettings: false, settings: null });
+});
+
+app.put('/api/settings', (_req, res) => {
   res.json({ cloudEnabled: false, saved: false });
 });
 
