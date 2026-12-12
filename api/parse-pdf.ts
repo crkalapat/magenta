@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type, type Schema } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
 
 type ChoiceId = 'A' | 'B' | 'C' | 'D';
 type GeminiModelId = 'gemini-3.5-flash-lite' | 'gemini-3.5-flash';
@@ -164,7 +164,7 @@ function normalizeParsedResult(
   }
 
   if (questions.length === 0) {
-    throw new Error('No questions could be extracted from this PDF.');
+    throw new Error('NO_QUESTIONS');
   }
 
   return {
@@ -179,12 +179,86 @@ function normalizeParsedResult(
   };
 }
 
+function isTransientError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  return /503|429|high demand|unavailable|overloaded|resource_exhausted|rate limit/i.test(raw);
+}
+
+function toFriendlyError(err: unknown): {
+  status: number;
+  code: string;
+  error: string;
+  retryable: boolean;
+} {
+  const raw = err instanceof Error ? err.message : String(err || '');
+
+  if (raw === 'NO_QUESTIONS') {
+    return {
+      status: 422,
+      code: 'NO_QUESTIONS',
+      error: "We couldn't find any readable test questions in that PDF.",
+      retryable: false,
+    };
+  }
+
+  if (/503|high demand|unavailable|overloaded/i.test(raw)) {
+    return {
+      status: 503,
+      code: 'HIGH_DEMAND',
+      error: 'The AI reader is briefly busy right now. Please try again in a moment.',
+      retryable: true,
+    };
+  }
+
+  if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+    return {
+      status: 429,
+      code: 'RATE_LIMITED',
+      error: 'Too many uploads at once. Wait a few seconds and try again.',
+      retryable: true,
+    };
+  }
+
+  if (/504|timeout|deadline|timed out/i.test(raw)) {
+    return {
+      status: 504,
+      code: 'TIMEOUT',
+      error: 'That PDF took too long to process. Try again or use Gemini 3.5 Flash-Lite.',
+      retryable: true,
+    };
+  }
+
+  if (/api key|permission|unauthenticated|401|403/i.test(raw)) {
+    return {
+      status: 500,
+      code: 'CONFIG_ERROR',
+      error: 'The PDF reader is temporarily unavailable. Please try again later.',
+      retryable: false,
+    };
+  }
+
+  return {
+    status: 500,
+    code: 'PARSE_FAILED',
+    error: "We couldn't finish reading that PDF. Please try again.",
+    retryable: true,
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function POST(request: Request): Promise<Response> {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
     if (!apiKey) {
       return Response.json(
-        { error: 'Server is missing GEMINI_API_KEY configuration.' },
+        {
+          error: 'The PDF reader is temporarily unavailable.',
+          code: 'CONFIG_ERROR',
+          retryable: false,
+        },
         { status: 500 }
       );
     }
@@ -193,14 +267,17 @@ export async function POST(request: Request): Promise<Response> {
     const file = formData.get('file');
 
     if (!(file instanceof File)) {
-      return Response.json({ error: 'Please select a PDF file.' }, { status: 400 });
+      return Response.json(
+        { error: 'Please choose a PDF file to upload.', code: 'NO_FILE', retryable: false },
+        { status: 400 }
+      );
     }
 
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!isPdf) {
       return Response.json(
-        { error: 'Only PDF files (.pdf) are supported.' },
+        { error: 'Only PDF files are supported.', code: 'INVALID_TYPE', retryable: false },
         { status: 400 }
       );
     }
@@ -237,7 +314,7 @@ export async function POST(request: Request): Promise<Response> {
         });
         uploadedFileName = uploaded.name;
         if (!uploaded.uri) {
-          throw new Error('Gemini file upload did not return a file URI.');
+          throw new Error('File upload failed');
         }
         pdfPart = {
           fileData: {
@@ -247,31 +324,50 @@ export async function POST(request: Request): Promise<Response> {
         };
       }
 
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              pdfPart,
-              {
-                text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, preserve existing multiple-choice answers (2–4 options), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
-              },
-            ],
+      const callGemini = () =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                pdfPart,
+                {
+                  text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, preserve existing multiple-choice answers (2–4 options), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction: PARSER_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseSchema: TEST_RESPONSE_SCHEMA,
+            thinkingConfig: {
+              thinkingLevel:
+                model === 'gemini-3.5-flash'
+                  ? ThinkingLevel.LOW
+                  : ThinkingLevel.MINIMAL,
+            },
+            temperature: 0.15,
+            maxOutputTokens: 65536,
           },
-        ],
-        config: {
-          systemInstruction: PARSER_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: TEST_RESPONSE_SCHEMA,
-          temperature: 0.15,
-          maxOutputTokens: 65536,
-        },
-      });
+        });
+
+      let response;
+      try {
+        response = await callGemini();
+      } catch (firstErr) {
+        if (isTransientError(firstErr)) {
+          await sleep(1400);
+          response = await callGemini();
+        } else {
+          throw firstErr;
+        }
+      }
 
       const text = response.text;
       if (!text) {
-        throw new Error('Gemini returned an empty response while parsing the PDF.');
+        throw new Error('Empty response');
       }
 
       let parsed: RawParsedResponse;
@@ -292,11 +388,14 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Failed to parse PDF. Please try again.';
-    const status = /api key|permission|unauthenticated|401|403/i.test(message)
-      ? 401
-      : 500;
-    return Response.json({ error: message }, { status });
+    const friendly = toFriendlyError(err);
+    return Response.json(
+      {
+        error: friendly.error,
+        code: friendly.code,
+        retryable: friendly.retryable,
+      },
+      { status: friendly.status }
+    );
   }
 }

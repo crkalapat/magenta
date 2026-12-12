@@ -4,11 +4,13 @@ import {
   Upload,
   FileText,
   CheckCircle2,
-  AlertCircle,
+  RotateCcw,
   ArrowRight,
+  Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
+  GeminiModelId,
   ParsePdfResponse,
   TestDocument,
   TestMode,
@@ -27,6 +29,49 @@ interface UploadModalProps {
 
 type UploadStage = 'idle' | 'parsing' | 'review' | 'error';
 
+function sanitizeErrorMessage(raw: string, status?: number): string {
+  const lower = raw.toLowerCase();
+
+  if (status === 413 || lower.includes('too large') || lower.includes('entity too large')) {
+    return 'This PDF is larger than the 4.5 MB upload limit. Try compressing or splitting it first.';
+  }
+  if (
+    status === 503 ||
+    lower.includes('high demand') ||
+    lower.includes('unavailable') ||
+    lower.includes('overloaded') ||
+    lower.includes('"code":503')
+  ) {
+    return 'The AI reader is briefly busy right now. Give it a few seconds and try again.';
+  }
+  if (status === 429 || lower.includes('rate limit') || lower.includes('quota')) {
+    return 'Too many uploads at once. Wait a few seconds and try again.';
+  }
+  if (
+    status === 504 ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline')
+  ) {
+    return 'That PDF took too long to read. Try again, or retry with Gemini 3.5 Flash-Lite for a faster upload.';
+  }
+
+  // Never show raw JSON blobs or technical parser errors to the user
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('<') ||
+    lower.includes('non-json') ||
+    lower.includes('unexpected token') ||
+    lower.includes('failed to fetch')
+  ) {
+    return "We couldn't finish reading that PDF right now. Please try again.";
+  }
+
+  return trimmed;
+}
+
 export const UploadModal: React.FC<UploadModalProps> = ({
   isOpen,
   initialFile,
@@ -38,6 +83,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [stage, setStage] = useState<UploadStage>('idle');
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [activeModel, setActiveModel] = useState<GeminiModelId>(settings.geminiModel);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [savedTest, setSavedTest] = useState<TestDocument | null>(null);
@@ -50,7 +96,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   useEffect(() => {
     setLaunchMode(settings.defaultMode);
-  }, [settings.defaultMode]);
+    setActiveModel(settings.geminiModel);
+  }, [settings.defaultMode, settings.geminiModel]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -64,7 +111,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         setErrorMsg('');
         setSavedTest(null);
         setSyntheticCount(0);
-        void processFile(initialFile);
+        void processFile(initialFile, settings.geminiModel);
       }
       return;
     }
@@ -132,8 +179,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }, 220);
   };
 
-  const processFile = async (file: File) => {
+  const processFile = async (file: File, modelOverride?: GeminiModelId) => {
+    const modelToUse = modelOverride ?? settings.geminiModel;
     setSelectedFile(file);
+    setActiveModel(modelToUse);
     setErrorMsg('');
 
     if (file.name.toLowerCase().endsWith('.json')) {
@@ -141,7 +190,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         const raw = await file.text();
         const data = JSON.parse(raw) as Partial<TestDocument>;
         if (!Array.isArray(data.questions) || data.questions.length === 0) {
-          throw new Error('Invalid test JSON.');
+          throw new Error("That file doesn't contain any readable test questions.");
         }
         finalizeAndAutoSave(
           {
@@ -157,14 +206,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           file.name
         );
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Invalid JSON file.');
+        setErrorMsg(
+          sanitizeErrorMessage(err instanceof Error ? err.message : '')
+        );
         setStage('error');
       }
       return;
     }
 
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setErrorMsg('Select a PDF file.');
+      setErrorMsg('Please select a PDF file.');
       setStage('error');
       return;
     }
@@ -175,7 +226,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('model', settings.geminiModel);
+      formData.append('model', modelToUse);
 
       const response = await fetch(apiUrl('/api/parse-pdf'), {
         method: 'POST',
@@ -187,19 +238,20 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       try {
         payload = JSON.parse(rawText) as ParsePdfResponse & { error?: string };
       } catch {
-        if (response.status === 413) {
-          throw new Error('PDF is too large for Vercel serverless uploads (max ~4.5 MB).');
-        }
-        throw new Error(`Upload API returned non-JSON response (HTTP ${response.status}).`);
+        setErrorMsg(sanitizeErrorMessage(rawText, response.status));
+        setStage('error');
+        return;
       }
 
       if (!response.ok || !payload) {
-        throw new Error(payload?.error || `Could not parse PDF (HTTP ${response.status}).`);
+        setErrorMsg(sanitizeErrorMessage(payload?.error || '', response.status));
+        setStage('error');
+        return;
       }
 
       finalizeAndAutoSave(payload, file.name);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse PDF.');
+      setErrorMsg(sanitizeErrorMessage(err instanceof Error ? err.message : ''));
       setStage('error');
     }
   };
@@ -283,84 +335,130 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           )}
         </div>
 
+        {/* Hidden file input for switching files */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,application/pdf,.json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void processFile(file);
+            e.target.value = '';
+          }}
+        />
+
         {/* Body */}
         <div className="p-6">
-          {(stage === 'idle' || stage === 'error') && (
-            <div className="space-y-4">
+          {stage === 'idle' && (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void processFile(file);
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded-xl border-2 border-dashed py-10 px-6 text-center cursor-pointer transition-colors"
+              style={{
+                borderColor: isDragging ? 'var(--accent-ring)' : 'var(--border-strong)',
+                backgroundColor: isDragging
+                  ? 'var(--accent-soft)'
+                  : 'var(--bg-surface-subtle)',
+              }}
+            >
               <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) void processFile(file);
-                }}
-                onClick={() => fileInputRef.current?.click()}
-                className="rounded-xl border-2 border-dashed py-10 px-6 text-center cursor-pointer transition-colors"
+                className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center mb-3"
                 style={{
-                  borderColor: isDragging ? 'var(--accent-ring)' : 'var(--border-strong)',
-                  backgroundColor: isDragging
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-surface-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--accent)',
+                  boxShadow: 'var(--shadow-card)',
                 }}
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,application/pdf,.json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void processFile(file);
-                    e.target.value = '';
-                  }}
-                />
+                <Upload size={22} />
+              </div>
+              <div
+                className="text-base font-semibold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Drop PDF or click to browse
+              </div>
+            </div>
+          )}
+
+          {stage === 'error' && (
+            <div className="py-4 space-y-5 text-center">
+              <div className="space-y-2 px-2">
                 <div
-                  className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center mb-3"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    color: 'var(--accent)',
-                    boxShadow: 'var(--shadow-card)',
-                  }}
-                >
-                  <Upload size={22} />
-                </div>
-                <div
-                  className="text-base font-semibold"
+                  className="text-base font-bold"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  Drop PDF or click to browse
+                  Couldn’t finish uploading
                 </div>
+                <p
+                  className="text-sm leading-relaxed max-w-sm mx-auto"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {errorMsg}
+                </p>
+                {selectedFile && (
+                  <div
+                    className="pt-1 text-xs inline-flex items-center gap-1.5"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <FileText size={13} />
+                    <span className="truncate max-w-[260px]">{selectedFile.name}</span>
+                  </div>
+                )}
               </div>
 
-              {stage === 'error' && errorMsg && (
-                <div
-                  className="rounded-xl border p-3.5 flex items-start gap-2.5 text-sm"
-                  style={{
-                    backgroundColor: 'var(--wrong-bg)',
-                    borderColor: 'var(--wrong-border)',
-                    color: 'var(--wrong)',
-                  }}
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {selectedFile && (
+                  <button
+                    type="button"
+                    onClick={() => void processFile(selectedFile, activeModel)}
+                    className="inline-flex items-center gap-2 h-10 px-5 rounded-xl text-sm font-semibold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <RotateCcw size={15} />
+                    <span>Try Again</span>
+                  </button>
+                )}
+
+                {selectedFile && activeModel === 'gemini-3.5-flash' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void processFile(selectedFile, 'gemini-3.5-flash-lite')
+                    }
+                    className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border text-sm font-semibold"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <Zap size={14} />
+                    <span>Try with Flash-Lite</span>
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-xs font-semibold underline underline-offset-4"
+                  style={{ color: 'var(--text-muted)' }}
                 >
-                  <AlertCircle size={17} className="shrink-0 mt-0.5" />
-                  <div className="flex-1 break-words">
-                    <div>{errorMsg}</div>
-                    {selectedFile && (
-                      <button
-                        type="button"
-                        onClick={() => void processFile(selectedFile)}
-                        className="mt-2 text-xs font-bold underline"
-                      >
-                        Retry
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                  Choose a different PDF
+                </button>
+              </div>
             </div>
           )}
 

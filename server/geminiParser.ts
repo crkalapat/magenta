@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type, type Schema } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
 import type { ChoiceId, GeminiModelId, ParsePdfResponse, Question } from '../shared/types.ts';
 
 const VALID_CHOICE_IDS: ChoiceId[] = ['A', 'B', 'C', 'D'];
@@ -224,27 +224,47 @@ export async function parsePdfWithGemini(params: {
       };
     }
 
-    const response = await ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            pdfPart,
-            {
-              text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, preserve existing multiple-choice answers (2–4 options), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
-            },
-          ],
+    const callGemini = () =>
+      ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              pdfPart,
+              {
+                text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, preserve existing multiple-choice answers (2–4 options), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: PARSER_SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+          responseSchema: TEST_RESPONSE_SCHEMA,
+          thinkingConfig: {
+            thinkingLevel:
+              model === 'gemini-3.5-flash'
+                ? ThinkingLevel.LOW
+                : ThinkingLevel.MINIMAL,
+          },
+          temperature: 0.15,
+          maxOutputTokens: 65536,
         },
-      ],
-      config: {
-        systemInstruction: PARSER_SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        responseSchema: TEST_RESPONSE_SCHEMA,
-        temperature: 0.15,
-        maxOutputTokens: 65536,
-      },
-    });
+      });
+
+    let response;
+    try {
+      response = await callGemini();
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
+      if (/503|429|high demand|unavailable|overloaded|resource_exhausted/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 1400));
+        response = await callGemini();
+      } else {
+        throw firstErr;
+      }
+    }
 
     const text = response.text;
     if (!text) {

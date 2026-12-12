@@ -94,6 +94,18 @@ app.post('/api/auth/google', async (req, res) => {
   }
 });
 
+app.post('/api/auth/logout', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/tests', (_req, res) => {
+  res.json({ cloudEnabled: false, tests: [] });
+});
+
+app.put('/api/tests', (_req, res) => {
+  res.json({ cloudEnabled: false, saved: false });
+});
+
 app.post('/api/parse-pdf', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
@@ -126,10 +138,32 @@ app.post('/api/parse-pdf', upload.single('file'), async (req, res) => {
 
     res.json(result);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Failed to parse PDF. Please try again.';
-    const status = /api key|permission|unauthenticated|401|403/i.test(message) ? 401 : 500;
-    res.status(status).json({ error: message });
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (/503|high demand|unavailable|overloaded/i.test(raw)) {
+      res.status(503).json({
+        error: 'The AI reader is briefly busy right now. Please try again in a moment.',
+        code: 'HIGH_DEMAND',
+      });
+      return;
+    }
+    if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+      res.status(429).json({
+        error: 'Too many uploads at once. Wait a few seconds and try again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+    if (/504|timeout|deadline/i.test(raw)) {
+      res.status(504).json({
+        error: 'That PDF took too long to process. Try again or use Gemini 3.5 Flash-Lite.',
+        code: 'TIMEOUT',
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "We couldn't finish reading that PDF. Please try again.",
+      code: 'PARSE_FAILED',
+    });
   }
 });
 

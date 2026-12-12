@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
   AuthUser,
@@ -17,6 +17,12 @@ import {
   touchTestOpened,
   updateTestProgress,
 } from './lib/storage';
+import {
+  clearCloudSession,
+  fetchCloudTests,
+  mergeTests,
+  saveCloudTests,
+} from './lib/cloudSync';
 import { apiUrl, getGoogleClientId } from './lib/googleAuth';
 import { SignInView } from './components/SignInView';
 import { HomeView } from './components/HomeView';
@@ -39,6 +45,49 @@ export const App: React.FC = () => {
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [serverGoogleClientId, setServerGoogleClientId] = useState('');
+  const cloudSyncReadyRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+
+  const scheduleCloudSync = useCallback((nextTests: TestDocument[]) => {
+    if (!cloudSyncReadyRef.current) return;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      void saveCloudTests(nextTests);
+    }, 350);
+  }, []);
+
+  // Load & merge cloud tests whenever signed in
+  useEffect(() => {
+    if (!user || user.isLocalDev) {
+      cloudSyncReadyRef.current = false;
+      return;
+    }
+
+    let active = true;
+    void fetchCloudTests().then((result) => {
+      if (!active || !result || !result.cloudEnabled || result.needsReauth) {
+        cloudSyncReadyRef.current = false;
+        return;
+      }
+
+      cloudSyncReadyRef.current = true;
+      setTests((prev) => {
+        const merged = mergeTests(prev, result.tests);
+        saveTests(user.id, merged);
+        // Push local-only items up to cloud if any differed
+        if (JSON.stringify(merged) !== JSON.stringify(result.tests)) {
+          void saveCloudTests(merged);
+        }
+        return merged;
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   // Sync theme to root HTML attribute
   useEffect(() => {
@@ -113,6 +162,12 @@ export const App: React.FC = () => {
   }, []);
 
   const handleSignOut = useCallback(() => {
+    cloudSyncReadyRef.current = false;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    void clearCloudSession();
     saveUser(null);
     setUser(null);
     setTests([]);
@@ -142,11 +197,15 @@ export const App: React.FC = () => {
   const handleOpenTest = useCallback(
     (testId: string) => {
       if (!user) return;
-      setTests((prev) => touchTestOpened(user.id, prev, testId));
+      setTests((prev) => {
+        const next = touchTestOpened(user.id, prev, testId);
+        scheduleCloudSync(next);
+        return next;
+      });
       setLaunchModeOverride(null);
       setActiveTestId(testId);
     },
-    [user]
+    [user, scheduleCloudSync]
   );
 
   const handleDeleteTest = useCallback(
@@ -155,10 +214,11 @@ export const App: React.FC = () => {
       setTests((prev) => {
         const next = prev.filter((t) => t.id !== testId);
         saveTests(user.id, next);
+        scheduleCloudSync(next);
         return next;
       });
     },
-    [user]
+    [user, scheduleCloudSync]
   );
 
   const handleTestSaved = useCallback(
@@ -171,30 +231,39 @@ export const App: React.FC = () => {
           : [savedTest, ...prev];
         const sorted = sortTestsByRecent(next);
         saveTests(user.id, sorted);
+        scheduleCloudSync(sorted);
         return sorted;
       });
     },
-    [user]
+    [user, scheduleCloudSync]
   );
 
   const handleLaunchSavedTest = useCallback(
     (testId: string, launchMode: TestMode) => {
       if (!user) return;
-      setTests((prev) => touchTestOpened(user.id, prev, testId));
+      setTests((prev) => {
+        const next = touchTestOpened(user.id, prev, testId);
+        scheduleCloudSync(next);
+        return next;
+      });
       setShowUpload(false);
       setPendingUploadFile(null);
       setLaunchModeOverride(launchMode);
       setActiveTestId(testId);
     },
-    [user]
+    [user, scheduleCloudSync]
   );
 
   const handleUpdateProgress = useCallback(
     (progress: TestProgress) => {
       if (!user || !activeTestId) return;
-      setTests((prev) => updateTestProgress(user.id, prev, activeTestId, progress));
+      setTests((prev) => {
+        const next = updateTestProgress(user.id, prev, activeTestId, progress);
+        scheduleCloudSync(next);
+        return next;
+      });
     },
-    [user, activeTestId]
+    [user, activeTestId, scheduleCloudSync]
   );
 
   const activeTest = useMemo(

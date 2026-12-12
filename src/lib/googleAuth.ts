@@ -114,9 +114,10 @@ export async function signInWithGoogle(clientId: string): Promise<AuthUser> {
     tokenClient.requestAccessToken({ prompt: 'select_account' });
   });
 
-  // Verify the access token on our backend (or Vercel API route) and retrieve the user profile
+  // Verify the access token on our backend (or Vercel API route) and set signed session cookie
   const res = await fetch(apiUrl('/api/auth/google'), {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ accessToken }),
   });
@@ -126,13 +127,13 @@ export async function signInWithGoogle(clientId: string): Promise<AuthUser> {
   try {
     payload = JSON.parse(rawText) as { user?: AuthUser; error?: string };
   } catch {
-    throw new Error(
-      `Auth endpoint returned non-JSON response (HTTP ${res.status}).`
-    );
+    throw new Error('Could not complete Google sign-in right now. Please try again.');
   }
 
   if (!res.ok || !payload.user) {
-    throw new Error(payload.error || `Could not verify Google account (HTTP ${res.status}).`);
+    throw new Error(
+      payload.error || 'Could not verify your Google account. Please try again.'
+    );
   }
 
   return payload.user;

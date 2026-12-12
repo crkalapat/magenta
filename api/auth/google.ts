@@ -1,3 +1,42 @@
+import crypto from 'node:crypto';
+
+interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  picture?: string;
+}
+
+function getSessionSecret(): string {
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    'magenta-local-dev-secret'
+  );
+}
+
+function signSession(user: SessionUser): string {
+  const payload = Buffer.from(JSON.stringify(user), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function buildSessionCookie(token: string, request: Request): string {
+  const isSecure = new URL(request.url).protocol === 'https:';
+  const parts = [
+    `magenta_session=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=2592000', // 30 days
+  ];
+  if (isSecure) parts.push('Secure');
+  return parts.join('; ');
+}
+
 export async function POST(request: Request): Promise<Response> {
   try {
     const body = (await request.json()) as { accessToken?: string };
@@ -14,7 +53,7 @@ export async function POST(request: Request): Promise<Response> {
 
     if (!userinfoRes.ok) {
       return Response.json(
-        { error: 'Google token verification failed.' },
+        { error: 'Could not verify your Google account. Please try again.' },
         { status: 401 }
       );
     }
@@ -28,24 +67,30 @@ export async function POST(request: Request): Promise<Response> {
 
     if (!profile.sub || !profile.email) {
       return Response.json(
-        { error: 'Incomplete Google profile returned.' },
+        { error: 'Could not read your Google profile. Please try again.' },
         { status: 401 }
       );
     }
 
-    return Response.json({
-      user: {
-        id: profile.sub,
-        email: profile.email,
-        name: profile.name || profile.email,
-        picture: profile.picture,
+    const user: SessionUser = {
+      id: profile.sub,
+      email: profile.email,
+      name: profile.name || profile.email,
+      picture: profile.picture,
+    };
+
+    const cookie = buildSessionCookie(signSession(user), request);
+
+    return new Response(JSON.stringify({ user }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Set-Cookie': cookie,
       },
     });
-  } catch (err) {
+  } catch {
     return Response.json(
-      {
-        error: err instanceof Error ? err.message : 'Google authentication failed.',
-      },
+      { error: 'Sign-in failed right now. Please try again.' },
       { status: 500 }
     );
   }
