@@ -110,12 +110,17 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const key = `magenta:user:${user.id}:tests`;
     const data = await redisCommand(redis, ['GET', key]);
-    if (typeof data.result !== 'string' || !data.result) {
-      return Response.json({ cloudEnabled: true, tests: [] });
+    if (data.result === null || data.result === undefined) {
+      return Response.json({
+        cloudEnabled: true,
+        hasCloudState: false,
+        tests: [],
+      });
     }
-    const tests = JSON.parse(data.result);
+    const tests = typeof data.result === 'string' ? JSON.parse(data.result) : [];
     return Response.json({
       cloudEnabled: true,
+      hasCloudState: true,
       tests: Array.isArray(tests) ? tests : [],
     });
   } catch {

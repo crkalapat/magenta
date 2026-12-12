@@ -20,7 +20,6 @@ import {
 import {
   clearCloudSession,
   fetchCloudTests,
-  mergeTests,
   saveCloudTests,
 } from './lib/cloudSync';
 import { apiUrl, getGoogleClientId } from './lib/googleAuth';
@@ -48,17 +47,27 @@ export const App: React.FC = () => {
   const cloudSyncReadyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
 
+  const syncCloudNow = useCallback((nextTests: TestDocument[]) => {
+    if (!cloudSyncReadyRef.current) return;
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    void saveCloudTests(nextTests);
+  }, []);
+
   const scheduleCloudSync = useCallback((nextTests: TestDocument[]) => {
     if (!cloudSyncReadyRef.current) return;
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
     }
     syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
       void saveCloudTests(nextTests);
-    }, 350);
+    }, 250);
   }, []);
 
-  // Load & merge cloud tests whenever signed in
+  // Load cloud tests whenever signed in (cloud is source of truth once initialized so deletions sync across devices)
   useEffect(() => {
     if (!user || user.isLocalDev) {
       cloudSyncReadyRef.current = false;
@@ -66,26 +75,43 @@ export const App: React.FC = () => {
     }
 
     let active = true;
-    void fetchCloudTests().then((result) => {
-      if (!active || !result || !result.cloudEnabled || result.needsReauth) {
-        cloudSyncReadyRef.current = false;
-        return;
-      }
-
-      cloudSyncReadyRef.current = true;
-      setTests((prev) => {
-        const merged = mergeTests(prev, result.tests);
-        saveTests(user.id, merged);
-        // Push local-only items up to cloud if any differed
-        if (JSON.stringify(merged) !== JSON.stringify(result.tests)) {
-          void saveCloudTests(merged);
+    const pullFromCloud = () => {
+      void fetchCloudTests().then((result) => {
+        if (!active || !result || !result.cloudEnabled || result.needsReauth) {
+          cloudSyncReadyRef.current = false;
+          return;
         }
-        return merged;
+
+        cloudSyncReadyRef.current = true;
+
+        if (result.hasCloudState) {
+          // Cloud is authoritative — reflects additions, edits, and deletions from all devices
+          saveTests(user.id, result.tests);
+          setTests(result.tests);
+        } else {
+          // First time syncing this account to cloud: push any existing local tests up once
+          setTests((prev) => {
+            if (prev.length > 0) {
+              void saveCloudTests(prev);
+            }
+            return prev;
+          });
+        }
       });
-    });
+    };
+
+    pullFromCloud();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !syncTimerRef.current) {
+        pullFromCloud();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [user]);
 
@@ -214,11 +240,11 @@ export const App: React.FC = () => {
       setTests((prev) => {
         const next = prev.filter((t) => t.id !== testId);
         saveTests(user.id, next);
-        scheduleCloudSync(next);
+        syncCloudNow(next);
         return next;
       });
     },
-    [user, scheduleCloudSync]
+    [user, syncCloudNow]
   );
 
   const handleTestSaved = useCallback(
@@ -231,11 +257,11 @@ export const App: React.FC = () => {
           : [savedTest, ...prev];
         const sorted = sortTestsByRecent(next);
         saveTests(user.id, sorted);
-        scheduleCloudSync(sorted);
+        syncCloudNow(sorted);
         return sorted;
       });
     },
-    [user, scheduleCloudSync]
+    [user, syncCloudNow]
   );
 
   const handleLaunchSavedTest = useCallback(

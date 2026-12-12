@@ -4,6 +4,7 @@ import { sortTestsByRecent } from './storage';
 
 export interface CloudFetchResult {
   cloudEnabled: boolean;
+  hasCloudState: boolean;
   needsReauth?: boolean;
   tests: TestDocument[];
 }
@@ -13,13 +14,17 @@ export async function fetchCloudTests(): Promise<CloudFetchResult | null> {
     const res = await fetch(apiUrl('/api/tests'), {
       method: 'GET',
       credentials: 'same-origin',
+      cache: 'no-store',
     });
     const text = await res.text();
     const data = JSON.parse(text) as Partial<CloudFetchResult>;
     return {
       cloudEnabled: Boolean(data.cloudEnabled),
+      hasCloudState: Boolean(data.hasCloudState),
       needsReauth: Boolean(data.needsReauth) || res.status === 401,
-      tests: Array.isArray(data.tests) ? (data.tests as TestDocument[]) : [],
+      tests: Array.isArray(data.tests)
+        ? sortTestsByRecent(data.tests as TestDocument[])
+        : [],
     };
   } catch {
     return null;
@@ -31,6 +36,7 @@ export async function saveCloudTests(tests: TestDocument[]): Promise<boolean> {
     const res = await fetch(apiUrl('/api/tests'), {
       method: 'PUT',
       credentials: 'same-origin',
+      keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tests }),
     });
@@ -49,27 +55,4 @@ export async function clearCloudSession(): Promise<void> {
   } catch {
     // Best-effort cookie clear
   }
-}
-
-/**
- * Merges cloud and local test lists by id, keeping the most recently updated copy of each test.
- */
-export function mergeTests(
-  localTests: TestDocument[],
-  cloudTests: TestDocument[]
-): TestDocument[] {
-  const map = new Map<string, TestDocument>();
-
-  for (const t of cloudTests) {
-    map.set(t.id, t);
-  }
-
-  for (const t of localTests) {
-    const existing = map.get(t.id);
-    if (!existing || t.lastOpenedAt > existing.lastOpenedAt) {
-      map.set(t.id, t);
-    }
-  }
-
-  return sortTestsByRecent(Array.from(map.values()));
 }
