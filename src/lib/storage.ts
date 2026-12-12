@@ -6,7 +6,6 @@ const USER_STORAGE_KEY = 'magenta:user:v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
-  geminiApiKey: '',
   geminiModel: 'gemini-3.5-flash-lite',
   defaultMode: 'test',
   readAloud: false,
@@ -49,7 +48,6 @@ export function loadSettings(): AppSettings {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
-      geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : '',
       geminiModel:
         parsed.geminiModel === 'gemini-3.5-flash'
           ? 'gemini-3.5-flash'

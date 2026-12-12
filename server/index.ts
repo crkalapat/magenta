@@ -101,16 +101,11 @@ app.post('/api/parse-pdf', upload.single('file'), async (req, res) => {
       return;
     }
 
-    const headerKey =
-      typeof req.headers['x-gemini-api-key'] === 'string'
-        ? req.headers['x-gemini-api-key'].trim()
-        : '';
-    const apiKey = headerKey || process.env.GEMINI_API_KEY?.trim() || '';
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
 
     if (!apiKey) {
-      res.status(401).json({
-        error:
-          'No Gemini API key configured. Add your Gemini API key in Settings (or set GEMINI_API_KEY in .env) to enable PDF Magic Upload.',
+      res.status(500).json({
+        error: 'Server is missing GEMINI_API_KEY configuration.',
         code: 'MISSING_API_KEY',
       });
       return;

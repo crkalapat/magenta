@@ -5,7 +5,6 @@ import {
   FileText,
   CheckCircle2,
   AlertCircle,
-  KeyRound,
   ArrowRight,
 } from 'lucide-react';
 import type {
@@ -21,8 +20,6 @@ interface UploadModalProps {
   isOpen: boolean;
   initialFile: File | null;
   settings: AppSettings;
-  hasServerApiKey: boolean;
-  onSaveApiKey: (apiKey: string) => void;
   onClose: () => void;
   onTestSaved: (test: TestDocument) => void;
   onLaunchTest: (testId: string, launchMode: TestMode) => void;
@@ -34,8 +31,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   isOpen,
   initialFile,
   settings,
-  hasServerApiKey,
-  onSaveApiKey,
   onClose,
   onTestSaved,
   onLaunchTest,
@@ -43,7 +38,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [stage, setStage] = useState<UploadStage>('idle');
   const [isDragging, setIsDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [inlineKey, setInlineKey] = useState(settings.geminiApiKey);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [savedTest, setSavedTest] = useState<TestDocument | null>(null);
@@ -55,9 +49,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const startedFileRef = useRef<File | null>(null);
 
   useEffect(() => {
-    setInlineKey(settings.geminiApiKey);
     setLaunchMode(settings.defaultMode);
-  }, [settings.geminiApiKey, settings.defaultMode]);
+  }, [settings.defaultMode]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -92,7 +85,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
     const tick = (now: number) => {
       const elapsedSec = (now - startTime) / 1000;
-      // Fast initial ramp, asymptotically approaching 93% so it never stalls abruptly
       const nextPct = Math.min(93, 93 * (1 - Math.exp(-elapsedSec / 5.5)));
       setProgress(Math.max(4, nextPct));
       rafId = requestAnimationFrame(tick);
@@ -117,8 +109,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   if (!isOpen) return null;
 
-  const needsApiKey = !hasServerApiKey && !inlineKey.trim();
-
   const finalizeAndAutoSave = (payload: ParsePdfResponse, fileName?: string) => {
     const now = Date.now();
     const doc: TestDocument = {
@@ -131,7 +121,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       questions: payload.questions,
     };
 
-    // Auto-save immediately upon successful conversion
     onTestSaved(doc);
     setSavedTest(doc);
     setEditableTitle(doc.title);
@@ -180,16 +169,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       return;
     }
 
-    if (!hasServerApiKey && !inlineKey.trim()) {
-      setErrorMsg('Enter a Gemini API key first.');
-      setStage('error');
-      return;
-    }
-
-    if (inlineKey.trim() && inlineKey.trim() !== settings.geminiApiKey) {
-      onSaveApiKey(inlineKey.trim());
-    }
-
     setProgress(4);
     setStage('parsing');
 
@@ -198,14 +177,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       formData.append('file', file);
       formData.append('model', settings.geminiModel);
 
-      const headers: Record<string, string> = {};
-      if (inlineKey.trim()) {
-        headers['x-gemini-api-key'] = inlineKey.trim();
-      }
-
       const response = await fetch(apiUrl('/api/parse-pdf'), {
         method: 'POST',
-        headers,
         body: formData,
       });
 
@@ -354,51 +327,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 </div>
               </div>
 
-              {!hasServerApiKey && (
-                <div
-                  className="rounded-xl border p-3.5 space-y-2"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: needsApiKey
-                      ? 'var(--accent-soft-border)'
-                      : 'var(--border-subtle)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="inline-gemini-key"
-                      className="text-xs font-semibold inline-flex items-center gap-1.5"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      <KeyRound size={13} />
-                      Gemini API Key
-                    </label>
-                    <a
-                      href="https://aistudio.google.com/apikey"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs font-medium underline"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      Get key
-                    </a>
-                  </div>
-                  <input
-                    id="inline-gemini-key"
-                    type="password"
-                    value={inlineKey}
-                    onChange={(e) => setInlineKey(e.target.value)}
-                    placeholder="AIza..."
-                    className="w-full h-10 px-3 rounded-lg border text-sm font-mono"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-              )}
-
               {stage === 'error' && errorMsg && (
                 <div
                   className="rounded-xl border p-3.5 flex items-start gap-2.5 text-sm"
@@ -411,7 +339,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   <AlertCircle size={17} className="shrink-0 mt-0.5" />
                   <div className="flex-1 break-words">
                     <div>{errorMsg}</div>
-                    {selectedFile && (hasServerApiKey || inlineKey.trim()) && (
+                    {selectedFile && (
                       <button
                         type="button"
                         onClick={() => void processFile(selectedFile)}

@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { X, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
 import type { AppSettings, GeminiModelId, TestMode } from '../../shared/types';
 
 interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings;
-  hasServerApiKey: boolean;
   onUpdateSettings: (next: AppSettings) => void;
   onClose: () => void;
 }
@@ -13,12 +12,9 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
-  hasServerApiKey,
   onUpdateSettings,
   onClose,
 }) => {
-  const [showKey, setShowKey] = useState(false);
-
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -77,54 +73,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="p-6 space-y-5">
-          {/* Gemini API Key */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="settings-api-key"
-                className="text-xs font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Gemini API Key
-              </label>
-              {hasServerApiKey && (
-                <span
-                  className="inline-flex items-center gap-1 text-xs font-medium"
-                  style={{ color: 'var(--correct)' }}
-                >
-                  <CheckCircle2 size={13} />
-                  .env active
-                </span>
-              )}
-            </div>
-            <div className="relative">
-              <input
-                id="settings-api-key"
-                type={showKey ? 'text' : 'password'}
-                value={settings.geminiApiKey}
-                onChange={(e) =>
-                  onUpdateSettings({ ...settings, geminiApiKey: e.target.value })
-                }
-                placeholder={hasServerApiKey ? 'Override .env key…' : 'AIza…'}
-                className="w-full h-10 pl-3 pr-10 rounded-lg border text-sm font-mono"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey((s) => !s)}
-                aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </div>
-
           {/* Model Selection */}
           <div className="space-y-2">
             <div

@@ -58,7 +58,6 @@ export interface TestDocument {
 
 export interface AppSettings {
   theme: ThemeMode;
-  geminiApiKey: string;
   geminiModel: GeminiModelId;
   defaultMode: TestMode;
   readAloud: boolean;

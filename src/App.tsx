@@ -38,7 +38,6 @@ export const App: React.FC = () => {
   const [showUpload, setShowUpload] = useState(false);
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [hasServerApiKey, setHasServerApiKey] = useState(false);
   const [serverGoogleClientId, setServerGoogleClientId] = useState('');
 
   // Sync theme to root HTML attribute
@@ -87,23 +86,16 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Check backend health & config (GEMINI_API_KEY + GOOGLE_CLIENT_ID)
+  // Check backend config (GOOGLE_CLIENT_ID)
   useEffect(() => {
     let active = true;
     fetch(apiUrl('/api/health'))
       .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: { hasServerApiKey?: boolean; googleClientId?: string } | null
-        ) => {
-          if (active && data) {
-            setHasServerApiKey(Boolean(data.hasServerApiKey));
-            if (typeof data.googleClientId === 'string') {
-              setServerGoogleClientId(data.googleClientId);
-            }
-          }
+      .then((data: { googleClientId?: string } | null) => {
+        if (active && data && typeof data.googleClientId === 'string') {
+          setServerGoogleClientId(data.googleClientId);
         }
-      )
+      })
       .catch(() => {
         // Ignore if API server isn't reachable yet
       });
@@ -251,13 +243,8 @@ export const App: React.FC = () => {
         user={user}
         tests={tests}
         settings={settings}
-        hasServerApiKey={hasServerApiKey}
         onFileSelected={(file) => {
           setPendingUploadFile(file);
-          setShowUpload(true);
-        }}
-        onOpenUploadFallback={() => {
-          setPendingUploadFile(null);
           setShowUpload(true);
         }}
         onOpenTest={handleOpenTest}
@@ -279,10 +266,6 @@ export const App: React.FC = () => {
         isOpen={showUpload}
         initialFile={pendingUploadFile}
         settings={settings}
-        hasServerApiKey={hasServerApiKey}
-        onSaveApiKey={(apiKey) =>
-          handleUpdateSettings({ ...settings, geminiApiKey: apiKey })
-        }
         onClose={() => {
           setShowUpload(false);
           setPendingUploadFile(null);
@@ -294,7 +277,6 @@ export const App: React.FC = () => {
       <SettingsModal
         isOpen={showSettings}
         settings={settings}
-        hasServerApiKey={hasServerApiKey}
         onUpdateSettings={handleUpdateSettings}
         onClose={() => setShowSettings(false)}
       />

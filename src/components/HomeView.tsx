@@ -21,9 +21,7 @@ interface HomeViewProps {
   user: AuthUser;
   tests: TestDocument[];
   settings: AppSettings;
-  hasServerApiKey: boolean;
   onFileSelected: (file: File) => void;
-  onOpenUploadFallback: () => void;
   onOpenTest: (testId: string) => void;
   onEditTest: (testId: string) => void;
   onOpenSettings: () => void;
@@ -39,9 +37,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   user,
   tests,
   settings,
-  hasServerApiKey,
   onFileSelected,
-  onOpenUploadFallback,
   onOpenTest,
   onEditTest,
   onOpenSettings,
@@ -100,14 +96,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const headerRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const apiConfigured = hasServerApiKey || Boolean(settings.geminiApiKey.trim());
-
   const triggerNewTest = () => {
-    if (apiConfigured) {
-      fileInputRef.current?.click();
-    } else {
-      onOpenUploadFallback();
-    }
+    fileInputRef.current?.click();
   };
 
   // Clamp grid index if tests are deleted
@@ -222,8 +212,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     columns,
     totalGridItems,
     visibleTests,
-    apiConfigured,
-    onOpenUploadFallback,
     onOpenTest,
     onOpenSettings,
     onToggleTheme,
@@ -280,7 +268,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }}
               onClick={onOpenSettings}
               aria-label="Settings"
-              className="tv-focusable w-10 h-10 rounded-xl border flex items-center justify-center relative"
+              className="tv-focusable w-10 h-10 rounded-xl border flex items-center justify-center"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -288,12 +276,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }}
             >
               <Settings size={17} />
-              {!apiConfigured && (
-                <span
-                  className="w-2 h-2 rounded-full absolute top-2 right-2"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                />
-              )}
             </button>
 
             <button

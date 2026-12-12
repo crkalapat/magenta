@@ -8,17 +8,15 @@ const ALLOWED_MODELS = new Set<GeminiModelId>([
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const headerKey = (request.headers.get('x-gemini-api-key') || '').trim();
-    const apiKey = headerKey || process.env.GEMINI_API_KEY?.trim() || '';
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
 
     if (!apiKey) {
       return Response.json(
         {
-          error:
-            'No Gemini API key configured. Add GEMINI_API_KEY in Vercel Environment Variables or Settings.',
+          error: 'Server is missing GEMINI_API_KEY configuration.',
           code: 'MISSING_API_KEY',
         },
-        { status: 401 }
+        { status: 500 }
       );
     }
 
