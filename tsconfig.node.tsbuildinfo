@@ -1,0 +1,1 @@
+{"root":["./vite.config.ts","./server/geminiparser.ts","./server/index.ts","./api/health.ts","./api/parse-pdf.ts","./api/auth/google.ts","./shared/types.ts"],"version":"5.9.3"}
