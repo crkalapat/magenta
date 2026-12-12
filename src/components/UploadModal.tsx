@@ -182,9 +182,19 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         body: formData,
       });
 
-      const payload = (await response.json()) as ParsePdfResponse & { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || 'Could not parse PDF.');
+      const rawText = await response.text();
+      let payload: (ParsePdfResponse & { error?: string }) | null = null;
+      try {
+        payload = JSON.parse(rawText) as ParsePdfResponse & { error?: string };
+      } catch {
+        if (response.status === 413) {
+          throw new Error('PDF is too large for Vercel serverless uploads (max ~4.5 MB).');
+        }
+        throw new Error(`Upload API returned non-JSON response (HTTP ${response.status}).`);
+      }
+
+      if (!response.ok || !payload) {
+        throw new Error(payload?.error || `Could not parse PDF (HTTP ${response.status}).`);
       }
 
       finalizeAndAutoSave(payload, file.name);

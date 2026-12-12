@@ -121,9 +121,18 @@ export async function signInWithGoogle(clientId: string): Promise<AuthUser> {
     body: JSON.stringify({ accessToken }),
   });
 
-  const payload = (await res.json()) as { user?: AuthUser; error?: string };
+  const rawText = await res.text();
+  let payload: { user?: AuthUser; error?: string } = {};
+  try {
+    payload = JSON.parse(rawText) as { user?: AuthUser; error?: string };
+  } catch {
+    throw new Error(
+      `Auth endpoint returned non-JSON response (HTTP ${res.status}).`
+    );
+  }
+
   if (!res.ok || !payload.user) {
-    throw new Error(payload.error || 'Could not verify Google account.');
+    throw new Error(payload.error || `Could not verify Google account (HTTP ${res.status}).`);
   }
 
   return payload.user;
