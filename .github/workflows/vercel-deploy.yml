@@ -51,7 +51,12 @@ jobs:
       - name: Deploy Preview to Vercel
         id: deploy
         run: |
+          set -o pipefail
           URL=$(vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }} | tail -n 1 | tr -d '[:space:]')
+          if [ -z "$URL" ]; then
+            echo "Vercel preview deploy did not return a URL" >&2
+            exit 1
+          fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "Deployed preview: $URL"
 
@@ -96,5 +101,10 @@ jobs:
 
       - name: Deploy Production to Vercel
         run: |
+          set -o pipefail
           URL=$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }} | tail -n 1 | tr -d '[:space:]')
+          if [ -z "$URL" ]; then
+            echo "Vercel production deploy did not return a URL" >&2
+            exit 1
+          fi
           echo "Deployed production: $URL"
