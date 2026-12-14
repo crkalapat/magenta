@@ -33,14 +33,14 @@ Pushing to `main` automatically deploys to the live site via Vercel. **Never pus
      - Remind her she can click **"Continue locally without Google"** on the preview sign-in screen (local preview works with zero API keys).
      - Optionally verify the UI yourself first with the browser subagent before handing it to her.
    - **Changes that need live PDF parsing (`GEMINI_API_KEY`), Google Sign-In, or Redis Cloud Sync:**
-     - Push to a feature branch and open a Pull Request on GitHub so Vercel builds an isolated Preview URL without touching the live site, and share that preview link with her to test.
+     - Push to a feature branch and open a Pull Request on GitHub. GitHub Actions (`.github/workflows/vercel-deploy.yml`) automatically builds an isolated Vercel Preview deployment and posts the preview URL as a comment on the PR (check with `gh pr view <num> --json comments` or `gh run list`) without touching the live site. Share that preview link with her to test.
 3. **Publish via Pull Request once she confirms in chat:**
    - Wait for her confirmation (e.g., "Looks great, publish it!"). You do **not** need to wait for Charlie's approval or loop him in.
    - Always publish using the **branch + PR method** (never push directly to `main`):
      1. If not already on a feature branch, create one (`git checkout -b <short-branch-name>`), commit the changes, and push (`git push -u origin <branch>`).
      2. Open a Pull Request (`gh pr create --base main --head <branch> --title "..." --body "..."`) if one isn't open already.
-     3. Immediately merge it (`gh pr merge <pr-number> --squash --delete-branch`) so Vercel auto-deploys `main` to the live site.
-   - Confirm in plain language (without mentioning branches, PRs, or GitHub jargon) that the update has been published to the live site and should appear in a minute or two.
+     3. Immediately merge it (`gh pr merge <pr-number> --squash --delete-branch`). GitHub Actions automatically deploys `main` to Vercel production.
+   - Confirm in plain language (without mentioning branches, PRs, GitHub Actions, or jargon) that the update has been published to the live site and should appear in a minute or two.
 
 ## Codebase & Architecture Notes
 - **Stack:** React 19, TypeScript, Vite 6, Tailwind CSS 4, KaTeX, Lucide React, `@google/genai` (`gemini-3.5-flash-lite` default, `gemini-3.5-flash` optional), Express 5 (local dev), Vercel Serverless Functions (production), Upstash Redis (cloud sync).
