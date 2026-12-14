@@ -264,7 +264,7 @@ export const WorksheetCleanerView: React.FC<WorksheetCleanerViewProps> = ({
           if (payload?.code === 'MISSING_API_KEY') {
             setLpMissingKey(true);
             setLpError(
-              'Large-Print retyping is ready on the online preview and live site. You can still test the Cleaned Scan view right here or try a sample Large-Print worksheet below.'
+              'Large-Print retyping runs automatically on the live site. You can still test the Cleaned Scan view right here or try a sample Large-Print worksheet below.'
             );
           } else {
             setLpError(

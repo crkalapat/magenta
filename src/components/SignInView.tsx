@@ -40,10 +40,12 @@ export const SignInView: React.FC<SignInViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const isLocalhost =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1');
+  const isLocalPreviewWithoutGoogle =
+    !googleClientId &&
+    (import.meta.env.DEV ||
+      (typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' ||
+          window.location.hostname === '127.0.0.1')));
 
   const handleGoogleClick = async () => {
     setErrorMsg('');
@@ -82,12 +84,16 @@ export const SignInView: React.FC<SignInViewProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && !loading) {
         e.preventDefault();
-        void handleGoogleClick();
+        if (isLocalPreviewWithoutGoogle) {
+          handleLocalDevContinue();
+        } else {
+          void handleGoogleClick();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [loading, googleClientId]);
+  }, [loading, googleClientId, isLocalPreviewWithoutGoogle]);
 
   return (
     <div className="min-h-dvh flex flex-col relative">
@@ -108,7 +114,7 @@ export const SignInView: React.FC<SignInViewProps> = ({
         </button>
       </div>
 
-      {/* Centered Brand + Sign in with Google */}
+      {/* Centered Brand + Sign in */}
       <main className="flex-1 flex flex-col items-center justify-center px-6 py-12">
         <div className="w-full max-w-xs flex flex-col items-center text-center">
           {/* Magenta Brand */}
@@ -140,27 +146,41 @@ export const SignInView: React.FC<SignInViewProps> = ({
             </h1>
           </div>
 
-          {/* Primary Sign in with Google button */}
-          <button
-            type="button"
-            disabled={loading}
-            data-focused="true"
-            onClick={() => void handleGoogleClick()}
-            className="tv-focusable w-full h-13 px-5 rounded-2xl border font-semibold text-base inline-flex items-center justify-center gap-3 disabled:opacity-60"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-primary)',
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            {loading ? (
-              <Loader2 size={20} className="animate-spin" />
-            ) : (
-              <GoogleLogo />
-            )}
-            <span>Sign in with Google</span>
-          </button>
+          {isLocalPreviewWithoutGoogle ? (
+            <button
+              type="button"
+              data-focused="true"
+              onClick={handleLocalDevContinue}
+              className="tv-focusable tv-focusable-primary w-full h-13 px-5 rounded-2xl font-semibold text-base text-white inline-flex items-center justify-center gap-2"
+              style={{
+                backgroundColor: 'var(--accent)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <span>Continue Preview without Google</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={loading}
+              data-focused="true"
+              onClick={() => void handleGoogleClick()}
+              className="tv-focusable w-full h-13 px-5 rounded-2xl border font-semibold text-base inline-flex items-center justify-center gap-3 disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              {loading ? (
+                <Loader2 size={20} className="animate-spin" />
+              ) : (
+                <GoogleLogo />
+              )}
+              <span>Sign in with Google</span>
+            </button>
+          )}
 
           {/* Error / setup notice */}
           {errorMsg && (
@@ -177,16 +197,10 @@ export const SignInView: React.FC<SignInViewProps> = ({
             </div>
           )}
 
-          {/* Local dev fallback only on localhost when Google Client ID isn't configured yet */}
-          {isLocalhost && !googleClientId && (
-            <button
-              type="button"
-              onClick={handleLocalDevContinue}
-              className="mt-4 text-xs font-semibold underline underline-offset-4 opacity-70 hover:opacity-100"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              Continue locally without Google
-            </button>
+          {isLocalPreviewWithoutGoogle && (
+            <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Preview mode — Google Sign-In works automatically on the live site.
+            </p>
           )}
         </div>
       </main>
