@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parsePdfWithGemini } from './geminiParser.ts';
+import { cleanWorksheetWithGemini } from './worksheetCleaner.ts';
 import type { GeminiModelId } from '../shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,6 +32,31 @@ const upload = multer({
       cb(null, true);
     } else {
       cb(new Error('Only PDF files (.pdf) are supported.'));
+    }
+  },
+});
+
+const uploadWorksheet = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 35 * 1024 * 1024,
+  },
+  fileFilter: (_req, file, cb) => {
+    const lower = file.originalname.toLowerCase();
+    const ok =
+      file.mimetype === 'application/pdf' ||
+      lower.endsWith('.pdf') ||
+      file.mimetype === 'image/png' ||
+      lower.endsWith('.png') ||
+      file.mimetype === 'image/jpeg' ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      file.mimetype === 'image/webp' ||
+      lower.endsWith('.webp');
+    if (ok) {
+      cb(null, true);
+    } else {
+      cb(new Error('Please upload a PDF, PNG, JPG, or WebP file.'));
     }
   },
 });
@@ -106,12 +132,91 @@ app.put('/api/tests', (_req, res) => {
   res.json({ cloudEnabled: false, saved: false });
 });
 
+app.get('/api/worksheets', (_req, res) => {
+  res.json({ cloudEnabled: false, hasCloudState: false, worksheets: [] });
+});
+
+app.put('/api/worksheets', (_req, res) => {
+  res.json({ cloudEnabled: false, saved: false });
+});
+
 app.get('/api/settings', (_req, res) => {
   res.json({ cloudEnabled: false, hasCloudSettings: false, settings: null });
 });
 
 app.put('/api/settings', (_req, res) => {
   res.json({ cloudEnabled: false, saved: false });
+});
+
+app.post('/api/clean-worksheet', uploadWorksheet.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      res.status(400).json({ error: 'Please select a PDF or image file to upload.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!apiKey) {
+      res.status(500).json({
+        error: 'Large-print retyping is not enabled in local preview without an API key.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const requestedModel =
+      typeof req.body?.model === 'string' ? req.body.model.trim() : DEFAULT_MODEL;
+    const model: GeminiModelId = ALLOWED_MODELS.has(requestedModel as GeminiModelId)
+      ? (requestedModel as GeminiModelId)
+      : 'gemini-3.5-flash-lite';
+
+    const lower = req.file.originalname.toLowerCase();
+    const mimeType =
+      req.file.mimetype === 'application/pdf' || lower.endsWith('.pdf')
+        ? 'application/pdf'
+        : req.file.mimetype === 'image/png' || lower.endsWith('.png')
+          ? 'image/png'
+          : req.file.mimetype === 'image/webp' || lower.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg';
+
+    const result = await cleanWorksheetWithGemini({
+      fileBuffer: req.file.buffer,
+      fileName: req.file.originalname || 'worksheet.pdf',
+      mimeType,
+      apiKey,
+      model,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (raw === 'NO_CONTENT') {
+      res.status(422).json({
+        error: "We couldn't find readable text on that page. Try the Cleaned Scan view instead.",
+        code: 'NO_CONTENT',
+      });
+      return;
+    }
+    if (/503|high demand|unavailable|overloaded/i.test(raw)) {
+      res.status(503).json({
+        error: 'The AI reader is briefly busy right now. Please try again in a moment.',
+        code: 'HIGH_DEMAND',
+      });
+      return;
+    }
+    if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+      res.status(429).json({
+        error: 'Too many uploads at once. Wait a few seconds and try again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "We couldn't finish rebuilding that worksheet right now. Please try again.",
+      code: 'CLEAN_FAILED',
+    });
+  }
 });
 
 app.post('/api/parse-pdf', upload.single('file'), async (req, res) => {

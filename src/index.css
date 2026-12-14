@@ -226,3 +226,59 @@ textarea:focus-visible {
   grid-template-rows: minmax(0, 1fr);
   gap: clamp(24px, 3vw, 48px);
 }
+
+/* Clean, high-contrast print layout for Cleaned Scan & Large-Print Worksheets */
+@media print {
+  @page {
+    margin: 0.45in;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+  }
+
+  .print-large-print * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+  }
+
+  .print-page-break {
+    width: 100% !important;
+    max-width: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-page-break:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
