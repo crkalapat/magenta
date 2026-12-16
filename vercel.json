@@ -5,6 +5,9 @@
   "functions": {
     "api/parse-pdf.ts": {
       "maxDuration": 60
+    },
+    "api/clean-worksheet.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

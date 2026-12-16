@@ -1,12 +1,27 @@
-import type { AppSettings, TestDocument } from '../../shared/types';
+import type {
+  AppSettings,
+  CleanedWorksheetDocument,
+  TestDocument,
+} from '../../shared/types';
 import { apiUrl } from './googleAuth';
-import { normalizeSettings, sortTestsByRecent } from './storage';
+import {
+  normalizeSettings,
+  sortTestsByRecent,
+  sortWorksheetsByRecent,
+} from './storage';
 
 export interface CloudFetchResult {
   cloudEnabled: boolean;
   hasCloudState: boolean;
   needsReauth?: boolean;
   tests: TestDocument[];
+}
+
+export interface CloudWorksheetsResult {
+  cloudEnabled: boolean;
+  hasCloudState: boolean;
+  needsReauth?: boolean;
+  worksheets: CleanedWorksheetDocument[];
 }
 
 export interface CloudSettingsResult {
@@ -46,6 +61,47 @@ export async function saveCloudTests(tests: TestDocument[]): Promise<boolean> {
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tests }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchCloudWorksheets(): Promise<CloudWorksheetsResult | null> {
+  try {
+    const res = await fetch(apiUrl('/api/worksheets'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    const data = JSON.parse(text) as Partial<CloudWorksheetsResult>;
+    return {
+      cloudEnabled: Boolean(data.cloudEnabled),
+      hasCloudState: Boolean(data.hasCloudState),
+      needsReauth: Boolean(data.needsReauth) || res.status === 401,
+      worksheets: Array.isArray(data.worksheets)
+        ? sortWorksheetsByRecent(data.worksheets as CleanedWorksheetDocument[])
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudWorksheets(
+  worksheets: CleanedWorksheetDocument[]
+): Promise<boolean> {
+  try {
+    // Strip heavy base64 page thumbnails before sending to cloud storage
+    const lightweight = worksheets.map(({ savedScanPages: _pages, ...rest }) => rest);
+    const res = await fetch(apiUrl('/api/worksheets'), {
+      method: 'PUT',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ worksheets: lightweight }),
     });
     return res.ok;
   } catch {

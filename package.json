@@ -17,9 +17,11 @@
   "dependencies": {
     "@google/genai": "^1.15.0",
     "express": "^5.1.0",
+    "jspdf": "^4.2.1",
     "katex": "^0.16.22",
     "lucide-react": "^0.511.0",
     "multer": "^2.0.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

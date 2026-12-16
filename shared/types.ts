@@ -74,3 +74,62 @@ export interface ParsePdfResponse {
     syntheticChoiceCount: number;
   };
 }
+
+export type ScanPreset = 'crisp' | 'bold' | 'smooth';
+
+export type WorksheetPaperStyle = 'white' | 'cream' | 'dark';
+
+export type WorksheetLineSpacing = 'comfortable' | 'roomy' | 'extra';
+
+export type WorksheetBlockType =
+  | 'heading'
+  | 'directions'
+  | 'paragraph'
+  | 'question'
+  | 'list'
+  | 'word_bank'
+  | 'visual_note';
+
+export interface WorksheetBlock {
+  id: string;
+  type: WorksheetBlockType;
+  number?: string;
+  text: string;
+  choices?: string[];
+  items?: string[];
+  answerLines?: number;
+}
+
+export interface WorksheetViewPrefs {
+  fontSizePx: number;
+  lineSpacing: WorksheetLineSpacing;
+  paperStyle: WorksheetPaperStyle;
+  scanPreset: ScanPreset;
+  scanDarkness: number;
+  scanSharpness: number;
+}
+
+export interface CleanWorksheetResponse {
+  title: string;
+  subject?: string;
+  subtitle?: string;
+  blocks: WorksheetBlock[];
+  modelUsed: string;
+}
+
+export interface CleanedWorksheetDocument {
+  id: string;
+  title: string;
+  subject?: string;
+  sourceFileName?: string;
+  createdAt: number;
+  lastOpenedAt: number;
+  pageCount: number;
+  largePrint?: {
+    subtitle?: string;
+    blocks: WorksheetBlock[];
+    modelUsed: string;
+  };
+  savedScanPages?: string[];
+  viewPrefs?: WorksheetViewPrefs;
+}

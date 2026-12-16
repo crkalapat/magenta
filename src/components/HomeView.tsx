@@ -12,18 +12,29 @@ import {
   Tag,
   ChevronDown,
   LogOut,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
-import type { AppSettings, AuthUser, TestDocument } from '../../shared/types';
+import type {
+  AppSettings,
+  AuthUser,
+  CleanedWorksheetDocument,
+  TestDocument,
+} from '../../shared/types';
 import { formatRelativeTime } from '../lib/storage';
 import { BrandMark } from './BrandMark';
 
 interface HomeViewProps {
   user: AuthUser;
   tests: TestDocument[];
+  worksheets: CleanedWorksheetDocument[];
   settings: AppSettings;
   onFileSelected: (file: File) => void;
+  onWorksheetFileSelected: (file: File) => void;
   onOpenTest: (testId: string) => void;
+  onOpenWorksheet: (worksheetId: string) => void;
   onEditTest: (testId: string) => void;
+  onDeleteWorksheet: (worksheetId: string) => void;
   onOpenSettings: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
@@ -32,14 +43,21 @@ interface HomeViewProps {
 
 type FocusZone = 'header' | 'grid';
 type SortOption = 'recent' | 'newest' | 'oldest' | 'title';
+type LibraryItem =
+  | { kind: 'test'; item: TestDocument }
+  | { kind: 'worksheet'; item: CleanedWorksheetDocument };
 
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
   tests,
+  worksheets,
   settings,
   onFileSelected,
+  onWorksheetFileSelected,
   onOpenTest,
+  onOpenWorksheet,
   onEditTest,
+  onDeleteWorksheet,
   onOpenSettings,
   onToggleTheme,
   onSignOut,
@@ -54,8 +72,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const s = t.subject?.trim();
       if (s) set.add(s);
     }
+    for (const w of worksheets) {
+      const s = w.subject?.trim();
+      if (s) set.add(s);
+    }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [tests]);
+  }, [tests, worksheets]);
 
   // Reset subject filter if the filtered subject no longer exists
   useEffect(() => {
@@ -64,43 +86,54 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   }, [subjectFilter, subjects]);
 
-  const visibleTests = useMemo(() => {
+  const visibleItems = useMemo<LibraryItem[]>(() => {
+    const combined: LibraryItem[] = [
+      ...tests.map((item): LibraryItem => ({ kind: 'test', item })),
+      ...worksheets.map((item): LibraryItem => ({ kind: 'worksheet', item })),
+    ];
+
     const filtered =
       subjectFilter === 'all'
-        ? tests
-        : tests.filter((t) => (t.subject?.trim() || '') === subjectFilter);
+        ? combined
+        : combined.filter((entry) => (entry.item.subject?.trim() || '') === subjectFilter);
 
     const sorted = [...filtered];
     if (sortBy === 'recent') {
-      sorted.sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+      sorted.sort((a, b) => b.item.lastOpenedAt - a.item.lastOpenedAt);
     } else if (sortBy === 'newest') {
-      sorted.sort((a, b) => b.createdAt - a.createdAt);
+      sorted.sort((a, b) => b.item.createdAt - a.item.createdAt);
     } else if (sortBy === 'oldest') {
-      sorted.sort((a, b) => a.createdAt - b.createdAt);
+      sorted.sort((a, b) => a.item.createdAt - b.item.createdAt);
     } else if (sortBy === 'title') {
-      sorted.sort((a, b) => a.title.localeCompare(b.title));
+      sorted.sort((a, b) => a.item.title.localeCompare(b.item.title));
     }
     return sorted;
-  }, [tests, subjectFilter, sortBy]);
+  }, [tests, worksheets, subjectFilter, sortBy]);
 
-  // Grid items: index 0 is "New Test", indices 1..visibleTests.length are filtered/sorted tests
-  const totalGridItems = visibleTests.length + 1;
+  // Grid items: index 0 is "New Test", index 1 is "Clean Worksheet", indices 2..N are saved items
+  const totalGridItems = visibleItems.length + 2;
   const [zone, setZone] = useState<FocusZone>('grid');
-  const [headerIdx, setHeaderIdx] = useState(0); // 0 = Theme, 1 = Settings
+  const [headerIdx, setHeaderIdx] = useState(0); // 0 = Theme, 1 = Settings, 2 = Sign Out
   const [gridIdx, setGridIdx] = useState(0);
   const [columns, setColumns] = useState(3);
   const [isDraggingOverNew, setIsDraggingOverNew] = useState(false);
+  const [isDraggingOverClean, setIsDraggingOverClean] = useState(false);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const tileRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const headerRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cleanFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const triggerNewTest = () => {
     fileInputRef.current?.click();
   };
 
-  // Clamp grid index if tests are deleted
+  const triggerCleanWorksheet = () => {
+    cleanFileInputRef.current?.click();
+  };
+
+  // Clamp grid index if items are deleted
   useEffect(() => {
     if (gridIdx >= totalGridItems) {
       setGridIdx(Math.max(0, totalGridItems - 1));
@@ -195,9 +228,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
       } else if (e.key === 'Enter') {
         if (gridIdx === 0) {
           triggerNewTest();
+        } else if (gridIdx === 1) {
+          triggerCleanWorksheet();
         } else {
-          const test = visibleTests[gridIdx - 1];
-          if (test) onOpenTest(test.id);
+          const entry = visibleItems[gridIdx - 2];
+          if (entry?.kind === 'test') {
+            onOpenTest(entry.item.id);
+          } else if (entry?.kind === 'worksheet') {
+            onOpenWorksheet(entry.item.id);
+          }
         }
       }
     };
@@ -211,8 +250,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
     gridIdx,
     columns,
     totalGridItems,
-    visibleTests,
+    visibleItems,
     onOpenTest,
+    onOpenWorksheet,
     onOpenSettings,
     onToggleTheme,
     onSignOut,
@@ -329,10 +369,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="text-2xl sm:text-3xl font-bold"
             style={{ color: 'var(--text-primary)' }}
           >
-            Tests
+            Tests &amp; Worksheets
           </h1>
 
-          {tests.length > 0 && (
+          {(tests.length > 0 || worksheets.length > 0) && (
             <div className="flex items-center gap-2.5">
               {subjects.length > 0 && (
                 <div className="relative">
@@ -380,7 +420,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   style={{ color: 'var(--text-muted)' }}
                 />
                 <select
-                  aria-label="Sort tests"
+                  aria-label="Sort library"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
                   className="appearance-none h-9 pl-8 pr-8 rounded-xl border text-xs font-semibold cursor-pointer"
@@ -405,14 +445,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </div>
 
-        {/* Grid: "New Test" on the left (slot 0), followed by past tests ordered by last opened */}
+        {/* Grid: "New Test" (slot 0), "Clean Worksheet" (slot 1), followed by saved items */}
         <div
           ref={gridRef}
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
           role="grid"
-          aria-label="Tests library"
+          aria-label="Tests and worksheets library"
         >
-          {/* Hidden file picker for instant PDF upload */}
+          {/* Hidden file picker for instant PDF test upload */}
           <input
             ref={fileInputRef}
             type="file"
@@ -421,6 +461,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) onFileSelected(file);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Hidden file picker for instant blurry PDF / scan cleanup */}
+          <input
+            ref={cleanFileInputRef}
+            type="file"
+            accept=".pdf,application/pdf,image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onWorksheetFileSelected(file);
               e.target.value = '';
             }}
           />
@@ -482,18 +535,173 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </button>
 
-          {/* Slots 1..N: Past Tests filtered & sorted */}
-          {visibleTests.map((test, idx) => {
-            const tileIndex = idx + 1;
+          {/* Slot 1: Clean Worksheet Button */}
+          <button
+            ref={(el) => {
+              tileRefs.current[1] = el;
+            }}
+            type="button"
+            data-focused={zone === 'grid' && gridIdx === 1}
+            onMouseEnter={() => {
+              setZone('grid');
+              setGridIdx(1);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingOverClean(true);
+            }}
+            onDragLeave={() => setIsDraggingOverClean(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingOverClean(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) onWorksheetFileSelected(file);
+            }}
+            onClick={triggerCleanWorksheet}
+            className="tv-focusable tv-focusable-card new-test-card group text-left rounded-2xl p-6 min-h-[196px] flex flex-col justify-between border-2"
+            style={
+              isDraggingOverClean
+                ? {
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-ring)',
+                    borderStyle: 'solid',
+                  }
+                : undefined
+            }
+          >
+            <div
+              className="w-12 h-12 rounded-xl flex items-center justify-center transition-transform group-hover:scale-105"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: '#ffffff',
+              }}
+            >
+              <Sparkles size={24} strokeWidth={2.2} />
+            </div>
+
+            <div className="mt-8">
+              <div
+                className="text-xl font-bold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Clean Worksheet
+              </div>
+              <div className="text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                Fix blurry PDF or scan
+              </div>
+            </div>
+          </button>
+
+          {/* Slots 2..N: Saved Tests & Cleaned Worksheets */}
+          {visibleItems.map((entry, idx) => {
+            const tileIndex = idx + 2;
             const isFocused = zone === 'grid' && gridIdx === tileIndex;
+            const displayTime =
+              sortBy === 'newest' || sortBy === 'oldest'
+                ? entry.item.createdAt
+                : entry.item.lastOpenedAt;
+
+            if (entry.kind === 'worksheet') {
+              const ws = entry.item;
+              return (
+                <div key={ws.id} className="relative group">
+                  <button
+                    ref={(el) => {
+                      tileRefs.current[tileIndex] = el;
+                    }}
+                    type="button"
+                    data-focused={isFocused}
+                    onMouseEnter={() => {
+                      setZone('grid');
+                      setGridIdx(tileIndex);
+                    }}
+                    onClick={() => onOpenWorksheet(ws.id)}
+                    className="tv-focusable tv-focusable-card w-full h-full text-left rounded-2xl pt-5 px-6 pb-6 min-h-[196px] flex flex-col justify-between border"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-subtle)',
+                      boxShadow: 'var(--shadow-card)',
+                    }}
+                  >
+                    {/* Card Top Meta */}
+                    <div className="h-8 flex items-center justify-between gap-3 pr-10">
+                      <span
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 h-7 rounded-lg truncate min-w-0"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          color: 'var(--accent-ink)',
+                        }}
+                      >
+                        <Sparkles size={12} className="shrink-0" />
+                        <span className="truncate">
+                          {ws.subject || 'Clean Worksheet'}
+                        </span>
+                      </span>
+                      <span
+                        className="text-xs font-semibold shrink-0 whitespace-nowrap"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {ws.pageCount} {ws.pageCount === 1 ? 'page' : 'pages'}
+                      </span>
+                    </div>
+
+                    {/* Card Title */}
+                    <div className="my-5">
+                      <h2
+                        className="text-lg font-bold leading-snug line-clamp-2"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {ws.title}
+                      </h2>
+                    </div>
+
+                    {/* Card Footer */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        {ws.largePrint && (
+                          <span style={{ color: 'var(--correct)' }}>Large Print</span>
+                        )}
+                        {ws.savedScanPages && ws.savedScanPages.length > 0 && (
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {ws.largePrint ? '· Cleaned Scan' : 'Cleaned Scan'}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="flex items-center gap-1.5 text-xs"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <Clock size={12} />
+                        <span>{formatRelativeTime(displayTime)}</span>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Delete worksheet button */}
+                  <button
+                    type="button"
+                    aria-label={`Delete ${ws.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteWorksheet(ws.id);
+                    }}
+                    className="absolute top-5 right-5 z-20 w-8 h-8 rounded-lg flex items-center justify-center opacity-60 hover:opacity-100 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              );
+            }
+
+            const test = entry.item;
             const answeredCount = Object.keys(test.progress?.answers || {}).length;
             const totalCount = test.questions.length;
             const progressPct = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
             const bestScore = test.progress?.bestScore;
-            const displayTime =
-              sortBy === 'newest' || sortBy === 'oldest'
-                ? test.createdAt
-                : test.lastOpenedAt;
 
             return (
               <div key={test.id} className="relative group">

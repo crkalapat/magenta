@@ -1,6 +1,13 @@
-import type { AppSettings, AuthUser, TestDocument, TestProgress } from '../../shared/types';
+import type {
+  AppSettings,
+  AuthUser,
+  CleanedWorksheetDocument,
+  TestDocument,
+  TestProgress,
+} from '../../shared/types';
 
 const TESTS_STORAGE_PREFIX = 'magenta:tests:v2:';
+const WORKSHEETS_STORAGE_PREFIX = 'magenta:worksheets:v1:';
 const SETTINGS_STORAGE_KEY = 'magenta:settings:v1';
 const USER_SETTINGS_PREFIX = 'magenta:settings:v2:';
 const USER_STORAGE_KEY = 'magenta:user:v1';
@@ -145,6 +152,67 @@ export function updateTestProgress(
   );
   const sorted = sortTestsByRecent(updated);
   saveTests(userId, sorted);
+  return sorted;
+}
+
+export function sortWorksheetsByRecent(
+  worksheets: CleanedWorksheetDocument[]
+): CleanedWorksheetDocument[] {
+  return [...worksheets].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+}
+
+function worksheetsKey(userId: string): string {
+  return `${WORKSHEETS_STORAGE_PREFIX}${userId}`;
+}
+
+export function loadWorksheets(userId: string): CleanedWorksheetDocument[] {
+  try {
+    const raw = localStorage.getItem(worksheetsKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sortWorksheetsByRecent(parsed as CleanedWorksheetDocument[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveWorksheets(
+  userId: string,
+  worksheets: CleanedWorksheetDocument[]
+): void {
+  const sorted = sortWorksheetsByRecent(worksheets);
+  try {
+    localStorage.setItem(worksheetsKey(userId), JSON.stringify(sorted));
+  } catch {
+    // Fallback if scan preview images exceed localStorage quota: keep newest scans, drop oldest images
+    try {
+      const trimmed = sorted.map((w, idx) =>
+        idx === 0 ? w : { ...w, savedScanPages: undefined }
+      );
+      localStorage.setItem(worksheetsKey(userId), JSON.stringify(trimmed));
+    } catch {
+      try {
+        const textOnly = sorted.map(({ savedScanPages: _pages, ...rest }) => rest);
+        localStorage.setItem(worksheetsKey(userId), JSON.stringify(textOnly));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }
+}
+
+export function touchWorksheetOpened(
+  userId: string,
+  worksheets: CleanedWorksheetDocument[],
+  worksheetId: string
+): CleanedWorksheetDocument[] {
+  const now = Date.now();
+  const updated = worksheets.map((w) =>
+    w.id === worksheetId ? { ...w, lastOpenedAt: now } : w
+  );
+  const sorted = sortWorksheetsByRecent(updated);
+  saveWorksheets(userId, sorted);
   return sorted;
 }
 
