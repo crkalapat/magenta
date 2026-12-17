@@ -34,6 +34,7 @@ import type {
   WorksheetPaperStyle,
   WorksheetViewPrefs,
 } from '../../shared/types';
+import { speakWithSettings } from '../lib/speech';
 import {
   createCompactStoragePages,
   DEFAULT_WORKSHEET_VIEW_PREFS,
@@ -458,13 +459,12 @@ export const WorksheetCleanerView: React.FC<WorksheetCleanerViewProps> = ({
       }),
     ].filter(Boolean);
 
-    const utterance = new SpeechSynthesisUtterance(spokenParts.join('. '));
-    utterance.rate = 0.92;
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    window.speechSynthesis.cancel();
     setIsSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    speakWithSettings(spokenParts.join('. '), settings, {
+      baseRate: 0.92,
+      onEnd: () => setIsSpeaking(false),
+      onError: () => setIsSpeaking(false),
+    });
   };
 
   const handleDownloadPdf = async () => {

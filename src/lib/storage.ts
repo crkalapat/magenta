@@ -2,15 +2,36 @@ import type {
   AppSettings,
   AuthUser,
   CleanedWorksheetDocument,
+  LessonDocument,
+  LessonProgress,
+  LessonSessionRecord,
   TestDocument,
   TestProgress,
+  VisualPromptLevel,
+  VoiceStyle,
 } from '../../shared/types';
 
 const TESTS_STORAGE_PREFIX = 'magenta:tests:v2:';
 const WORKSHEETS_STORAGE_PREFIX = 'magenta:worksheets:v1:';
+const LESSONS_STORAGE_PREFIX = 'magenta:lessons:v1:';
+const PROGRESS_STORAGE_PREFIX = 'magenta:progress:v1:';
 const SETTINGS_STORAGE_KEY = 'magenta:settings:v1';
 const USER_SETTINGS_PREFIX = 'magenta:settings:v2:';
 const USER_STORAGE_KEY = 'magenta:user:v1';
+
+const VALID_PROMPT_LEVELS = new Set<VisualPromptLevel>([
+  'off',
+  'subtle',
+  'medium',
+  'full',
+]);
+
+const VALID_VOICE_STYLES = new Set<VoiceStyle>([
+  'human_warm',
+  'human_calm',
+  'classic',
+  'robotic',
+]);
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -18,6 +39,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultMode: 'test',
   readAloud: false,
   questionFontScale: 1,
+  visualPromptLevel: 'medium',
+  autoFadeVisualPrompts: true,
+  autoSaveDriveProgress: false,
+  voiceStyle: 'human_warm',
+  voiceURI: '',
+  voiceRate: 1,
 };
 
 export function loadUser(): AuthUser | null {
@@ -56,6 +83,18 @@ export function normalizeSettings(parsed: Partial<AppSettings> | null | undefine
     typeof parsed.questionFontScale === 'number' && Number.isFinite(parsed.questionFontScale)
       ? Math.min(1.5, Math.max(0.75, parsed.questionFontScale))
       : 1;
+  const promptLevel: VisualPromptLevel =
+    parsed.visualPromptLevel && VALID_PROMPT_LEVELS.has(parsed.visualPromptLevel)
+      ? parsed.visualPromptLevel
+      : 'medium';
+  const voiceStyle: VoiceStyle =
+    parsed.voiceStyle && VALID_VOICE_STYLES.has(parsed.voiceStyle)
+      ? parsed.voiceStyle
+      : 'human_warm';
+  const voiceRate =
+    typeof parsed.voiceRate === 'number' && Number.isFinite(parsed.voiceRate)
+      ? Math.min(1.3, Math.max(0.7, parsed.voiceRate))
+      : 1;
   return {
     theme: parsed.theme === 'dark' ? 'dark' : 'light',
     geminiModel:
@@ -65,6 +104,15 @@ export function normalizeSettings(parsed: Partial<AppSettings> | null | undefine
     defaultMode: parsed.defaultMode === 'practice' ? 'practice' : 'test',
     readAloud: Boolean(parsed.readAloud),
     questionFontScale: rawScale,
+    visualPromptLevel: promptLevel,
+    autoFadeVisualPrompts:
+      typeof parsed.autoFadeVisualPrompts === 'boolean'
+        ? parsed.autoFadeVisualPrompts
+        : true,
+    autoSaveDriveProgress: Boolean(parsed.autoSaveDriveProgress),
+    voiceStyle,
+    voiceURI: typeof parsed.voiceURI === 'string' ? parsed.voiceURI : '',
+    voiceRate,
   };
 }
 
@@ -214,6 +262,117 @@ export function touchWorksheetOpened(
   const sorted = sortWorksheetsByRecent(updated);
   saveWorksheets(userId, sorted);
   return sorted;
+}
+
+export function sortLessonsByRecent(lessons: LessonDocument[]): LessonDocument[] {
+  return [...lessons].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+}
+
+function lessonsKey(userId: string): string {
+  return `${LESSONS_STORAGE_PREFIX}${userId}`;
+}
+
+export function loadLessons(userId: string): LessonDocument[] {
+  try {
+    const raw = localStorage.getItem(lessonsKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sortLessonsByRecent(parsed as LessonDocument[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLessons(userId: string, lessons: LessonDocument[]): void {
+  try {
+    localStorage.setItem(lessonsKey(userId), JSON.stringify(sortLessonsByRecent(lessons)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function touchLessonOpened(
+  userId: string,
+  lessons: LessonDocument[],
+  lessonId: string
+): LessonDocument[] {
+  const now = Date.now();
+  const updated = lessons.map((l) =>
+    l.id === lessonId ? { ...l, lastOpenedAt: now } : l
+  );
+  const sorted = sortLessonsByRecent(updated);
+  saveLessons(userId, sorted);
+  return sorted;
+}
+
+export function updateLessonProgress(
+  userId: string,
+  lessons: LessonDocument[],
+  lessonId: string,
+  progress: LessonProgress
+): LessonDocument[] {
+  const updated = lessons.map((l) =>
+    l.id === lessonId
+      ? {
+          ...l,
+          lastOpenedAt: Date.now(),
+          progress,
+        }
+      : l
+  );
+  const sorted = sortLessonsByRecent(updated);
+  saveLessons(userId, sorted);
+  return sorted;
+}
+
+export function sortProgressByRecent(
+  records: LessonSessionRecord[]
+): LessonSessionRecord[] {
+  return [...records].sort((a, b) => b.completedAt - a.completedAt);
+}
+
+function progressKey(userId: string): string {
+  return `${PROGRESS_STORAGE_PREFIX}${userId}`;
+}
+
+export function loadProgressRecords(userId: string): LessonSessionRecord[] {
+  try {
+    const raw = localStorage.getItem(progressKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sortProgressByRecent(parsed as LessonSessionRecord[]);
+  } catch {
+    return [];
+  }
+}
+
+export function saveProgressRecords(
+  userId: string,
+  records: LessonSessionRecord[]
+): void {
+  try {
+    localStorage.setItem(
+      progressKey(userId),
+      JSON.stringify(sortProgressByRecent(records).slice(0, 200))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function appendProgressRecord(
+  userId: string,
+  records: LessonSessionRecord[],
+  record: LessonSessionRecord
+): LessonSessionRecord[] {
+  const updated = sortProgressByRecent([
+    record,
+    ...records.filter((r) => r.id !== record.id),
+  ]).slice(0, 200);
+  saveProgressRecords(userId, updated);
+  return updated;
 }
 
 export function formatRelativeTime(timestamp: number): string {

@@ -8,6 +8,9 @@
     },
     "api/clean-worksheet.ts": {
       "maxDuration": 60
+    },
+    "api/generate-lesson.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

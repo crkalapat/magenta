@@ -1,11 +1,15 @@
 import type {
   AppSettings,
   CleanedWorksheetDocument,
+  LessonDocument,
+  LessonSessionRecord,
   TestDocument,
 } from '../../shared/types';
 import { apiUrl } from './googleAuth';
 import {
   normalizeSettings,
+  sortLessonsByRecent,
+  sortProgressByRecent,
   sortTestsByRecent,
   sortWorksheetsByRecent,
 } from './storage';
@@ -22,6 +26,20 @@ export interface CloudWorksheetsResult {
   hasCloudState: boolean;
   needsReauth?: boolean;
   worksheets: CleanedWorksheetDocument[];
+}
+
+export interface CloudLessonsResult {
+  cloudEnabled: boolean;
+  hasCloudState: boolean;
+  needsReauth?: boolean;
+  lessons: LessonDocument[];
+}
+
+export interface CloudProgressResult {
+  cloudEnabled: boolean;
+  hasCloudState: boolean;
+  needsReauth?: boolean;
+  records: LessonSessionRecord[];
 }
 
 export interface CloudSettingsResult {
@@ -102,6 +120,82 @@ export async function saveCloudWorksheets(
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ worksheets: lightweight }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchCloudLessons(): Promise<CloudLessonsResult | null> {
+  try {
+    const res = await fetch(apiUrl('/api/lessons'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    const data = JSON.parse(text) as Partial<CloudLessonsResult>;
+    return {
+      cloudEnabled: Boolean(data.cloudEnabled),
+      hasCloudState: Boolean(data.hasCloudState),
+      needsReauth: Boolean(data.needsReauth) || res.status === 401,
+      lessons: Array.isArray(data.lessons)
+        ? sortLessonsByRecent(data.lessons as LessonDocument[])
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudLessons(lessons: LessonDocument[]): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl('/api/lessons'), {
+      method: 'PUT',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lessons }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchCloudProgress(): Promise<CloudProgressResult | null> {
+  try {
+    const res = await fetch(apiUrl('/api/progress'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    const data = JSON.parse(text) as Partial<CloudProgressResult>;
+    return {
+      cloudEnabled: Boolean(data.cloudEnabled),
+      hasCloudState: Boolean(data.hasCloudState),
+      needsReauth: Boolean(data.needsReauth) || res.status === 401,
+      records: Array.isArray(data.records)
+        ? sortProgressByRecent(data.records as LessonSessionRecord[])
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudProgress(
+  records: LessonSessionRecord[]
+): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl('/api/progress'), {
+      method: 'PUT',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ records }),
     });
     return res.ok;
   } catch {

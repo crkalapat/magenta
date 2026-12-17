@@ -28,7 +28,7 @@ const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
 let scriptPromise: Promise<void> | null = null;
 
-function loadGisScript(): Promise<void> {
+export function loadGisScript(): Promise<void> {
   if (window.google?.accounts?.oauth2) {
     return Promise.resolve();
   }

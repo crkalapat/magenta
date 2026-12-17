@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parsePdfWithGemini } from './geminiParser.ts';
 import { cleanWorksheetWithGemini } from './worksheetCleaner.ts';
-import type { GeminiModelId } from '../shared/types.ts';
+import { generateLessonWithGemini } from './lessonGenerator.ts';
+import type { GeminiModelId, LessonType } from '../shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -140,12 +141,116 @@ app.put('/api/worksheets', (_req, res) => {
   res.json({ cloudEnabled: false, saved: false });
 });
 
+app.get('/api/lessons', (_req, res) => {
+  res.json({ cloudEnabled: false, hasCloudState: false, lessons: [] });
+});
+
+app.put('/api/lessons', (_req, res) => {
+  res.json({ cloudEnabled: false, saved: false });
+});
+
+app.get('/api/progress', (_req, res) => {
+  res.json({ cloudEnabled: false, hasCloudState: false, records: [] });
+});
+
+app.put('/api/progress', (_req, res) => {
+  res.json({ cloudEnabled: false, saved: false });
+});
+
 app.get('/api/settings', (_req, res) => {
   res.json({ cloudEnabled: false, hasCloudSettings: false, settings: null });
 });
 
 app.put('/api/settings', (_req, res) => {
   res.json({ cloudEnabled: false, saved: false });
+});
+
+app.post('/api/generate-lesson', uploadWorksheet.array('files', 10), async (req, res) => {
+  try {
+    const uploaded = Array.isArray(req.files) ? req.files : [];
+    if (uploaded.length === 0) {
+      res.status(400).json({ error: 'Please upload at least one PDF or image file.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!apiKey) {
+      res.status(500).json({
+        error: 'Server is missing GEMINI_API_KEY configuration.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : 'General';
+    const rawType = typeof req.body?.lessonType === 'string' ? req.body.lessonType.trim().toLowerCase() : 'wonder';
+    const allowedTypes = new Set<LessonType>([
+      'wonder',
+      'guided',
+      'reading',
+      'vocabulary',
+      'concept',
+      'review',
+    ]);
+    const lessonType: LessonType = allowedTypes.has(rawType as LessonType)
+      ? (rawType as LessonType)
+      : 'wonder';
+
+    const preparedFiles = uploaded.map((file) => {
+      const lower = file.originalname.toLowerCase();
+      const mimeType =
+        file.mimetype === 'application/pdf' || lower.endsWith('.pdf')
+          ? 'application/pdf'
+          : file.mimetype === 'image/png' || lower.endsWith('.png')
+            ? 'image/png'
+            : file.mimetype === 'image/webp' || lower.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/jpeg';
+      return {
+        buffer: file.buffer,
+        fileName: file.originalname || 'study-material',
+        mimeType,
+      };
+    });
+
+    const result = await generateLessonWithGemini({
+      files: preparedFiles,
+      title,
+      subject: subject || 'General',
+      lessonType,
+      apiKey,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (raw === 'NO_LESSON_CONTENT') {
+      res.status(422).json({
+        error: "We couldn't extract enough readable study material from those files.",
+        code: 'NO_LESSON_CONTENT',
+      });
+      return;
+    }
+    if (/503|high demand|unavailable|overloaded/i.test(raw)) {
+      res.status(503).json({
+        error: 'The AI lesson builder is briefly busy right now. Please try again in a moment.',
+        code: 'HIGH_DEMAND',
+      });
+      return;
+    }
+    if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+      res.status(429).json({
+        error: 'Too many requests at once. Wait a few seconds and try again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "We couldn't finish building that lesson right now. Please try again.",
+      code: 'LESSON_FAILED',
+    });
+  }
 });
 
 app.post('/api/clean-worksheet', uploadWorksheet.single('file'), async (req, res) => {

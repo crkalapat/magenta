@@ -56,12 +56,22 @@ export interface TestDocument {
   progress?: TestProgress;
 }
 
+export type VisualPromptLevel = 'off' | 'subtle' | 'medium' | 'full';
+
+export type VoiceStyle = 'human_warm' | 'human_calm' | 'classic' | 'robotic';
+
 export interface AppSettings {
   theme: ThemeMode;
   geminiModel: GeminiModelId;
   defaultMode: TestMode;
   readAloud: boolean;
   questionFontScale: number;
+  visualPromptLevel?: VisualPromptLevel;
+  autoFadeVisualPrompts?: boolean;
+  autoSaveDriveProgress?: boolean;
+  voiceStyle?: VoiceStyle;
+  voiceURI?: string;
+  voiceRate?: number;
 }
 
 export interface ParsePdfResponse {
@@ -133,3 +143,127 @@ export interface CleanedWorksheetDocument {
   savedScanPages?: string[];
   viewPrefs?: WorksheetViewPrefs;
 }
+
+export type AppTabId = 'home' | 'tests' | 'worksheets' | 'lessons';
+
+export type LessonType =
+  | 'wonder'
+  | 'guided'
+  | 'reading'
+  | 'vocabulary'
+  | 'concept'
+  | 'review';
+
+export type LessonQuestionCategory =
+  | 'spell'
+  | 'known'
+  | 'semi_open'
+  | 'prior_knowledge'
+  | 'open';
+
+export interface LessonQuestion extends Question {
+  category: LessonQuestionCategory;
+  /** Primary short answer to spell on the Spellboard (1–3 words or a number). */
+  spellAnswer: string;
+  /** Additional acceptable spelled answers (synonyms, variants, keywords). */
+  acceptedAnswers?: string[];
+  /** True for open-ended "What do you think?" reflection questions where any thoughtful spelled answer is celebrated. */
+  isOpenEnded?: boolean;
+}
+
+export interface LessonSection {
+  id: string;
+  heading: string;
+  passage: string;
+  /** Short Wonderopolis-style curiosity callout ("Did You Know?") */
+  didYouKnow?: string;
+  keyWords: string[];
+  questions: LessonQuestion[];
+}
+
+export type LessonInputMode = 'spellboard' | 'choices';
+
+export interface LessonProgress {
+  currentStepIndex: number;
+  answers: Record<string, ChoiceId>;
+  spelledAnswers?: Record<string, string>;
+  spelledCorrect?: Record<string, boolean>;
+  completedAt?: number;
+  lastScore?: {
+    correct: number;
+    total: number;
+  };
+  bestScore?: {
+    correct: number;
+    total: number;
+  };
+}
+
+export interface LessonDocument {
+  id: string;
+  title: string;
+  /** Curiosity-sparking Wonderopolis question hook, e.g. "Why Do Leaves Change Color?" */
+  wonderQuestion?: string;
+  subject: string;
+  lessonType: LessonType;
+  summary?: string;
+  sourceFileNames?: string[];
+  modelUsed?: string;
+  createdAt: number;
+  lastOpenedAt: number;
+  sections: LessonSection[];
+  progress?: LessonProgress;
+}
+
+export interface GenerateLessonResponse {
+  title: string;
+  wonderQuestion?: string;
+  subject: string;
+  lessonType: LessonType;
+  summary?: string;
+  sections: LessonSection[];
+  modelUsed: string;
+  stats: {
+    sectionCount: number;
+    questionCount: number;
+    keyWordCount: number;
+  };
+}
+
+export interface LessonQuestionMetrics {
+  questionId: string;
+  prompt: string;
+  category: LessonQuestionCategory;
+  targetAnswer: string;
+  spelledAnswer?: string;
+  misPokes: number;
+  accuratePokes: number;
+  promptLevel: VisualPromptLevel;
+  promptedPokes: number;
+  hintsUsed: number;
+  correct: boolean;
+}
+
+export interface LessonSessionRecord {
+  id: string;
+  completedAt: number;
+  lessonId: string;
+  lessonTitle: string;
+  subject: string;
+  lessonType: LessonType;
+  questionsCorrect: number;
+  questionsTotal: number;
+  totalMisPokes: number;
+  totalAccuratePokes: number;
+  letterAccuracyPct: number;
+  startingPromptLevel: VisualPromptLevel;
+  endingPromptLevel: VisualPromptLevel;
+  totalPromptedPokes: number;
+  totalHintsUsed: number;
+  voiceStyle?: VoiceStyle;
+  voiceLabel?: string;
+  perQuestion: LessonQuestionMetrics[];
+  syncedToDriveAt?: number;
+}
+
+
