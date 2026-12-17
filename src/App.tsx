@@ -1,47 +1,73 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
+  AppTabId,
   AuthUser,
   CleanedWorksheetDocument,
+  LessonDocument,
+  LessonProgress,
+  LessonSessionRecord,
   TestDocument,
   TestMode,
   TestProgress,
 } from '../shared/types';
 import {
+  appendProgressRecord,
+  loadLessons,
+  loadProgressRecords,
   loadSettings,
   loadTests,
   loadUser,
   loadWorksheets,
+  saveLessons,
+  saveProgressRecords,
   saveSettings,
   saveTests,
   saveUser,
   saveWorksheets,
+  sortLessonsByRecent,
   sortTestsByRecent,
   sortWorksheetsByRecent,
+  touchLessonOpened,
   touchTestOpened,
   touchWorksheetOpened,
+  updateLessonProgress,
   updateTestProgress,
 } from './lib/storage';
 import {
   clearCloudSession,
+  fetchCloudLessons,
+  fetchCloudProgress,
   fetchCloudSettings,
   fetchCloudTests,
   fetchCloudWorksheets,
+  saveCloudLessons,
+  saveCloudProgress,
   saveCloudSettings,
   saveCloudTests,
   saveCloudWorksheets,
 } from './lib/cloudSync';
 import { apiUrl, getGoogleClientId } from './lib/googleAuth';
+import {
+  clearDriveTokenCache,
+  downloadProgressCsv,
+  saveProgressToGoogleDrive,
+  type DriveSyncResult,
+} from './lib/googleDriveSync';
+import { createSampleWonderLesson } from './lib/sampleLesson';
 import { SignInView } from './components/SignInView';
 import { HomeView } from './components/HomeView';
 import { TestModeView } from './components/TestModeView';
 import { WorksheetCleanerView } from './components/WorksheetCleanerView';
+import { LessonModeView } from './components/LessonModeView';
 import { UploadModal } from './components/UploadModal';
+import { NewLessonModal } from './components/NewLessonModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TestEditorModal } from './components/TestEditorModal';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<AuthUser | null>(() => loadUser());
+  const [activeTab, setActiveTab] = useState<AppTabId>('home');
   const [tests, setTests] = useState<TestDocument[]>(() => {
     const initialUser = loadUser();
     return initialUser ? loadTests(initialUser.id) : [];
@@ -50,22 +76,40 @@ export const App: React.FC = () => {
     const initialUser = loadUser();
     return initialUser ? loadWorksheets(initialUser.id) : [];
   });
+  const [lessons, setLessons] = useState<LessonDocument[]>(() => {
+    const initialUser = loadUser();
+    return initialUser ? loadLessons(initialUser.id) : [];
+  });
+  const [progressRecords, setProgressRecords] = useState<LessonSessionRecord[]>(() => {
+    const initialUser = loadUser();
+    return initialUser ? loadProgressRecords(initialUser.id) : [];
+  });
   const [settings, setSettings] = useState<AppSettings>(() => {
     const initialUser = loadUser();
     return loadSettings(initialUser?.id);
   });
+  const [driveSyncStatus, setDriveSyncStatus] = useState<{
+    state: 'idle' | 'saving' | 'saved' | 'error';
+    message?: string;
+    webViewLink?: string;
+  }>({ state: 'idle' });
+
   const [activeTestId, setActiveTestId] = useState<string | null>(null);
   const [activeWorksheetId, setActiveWorksheetId] = useState<string | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [pendingWorksheetFile, setPendingWorksheetFile] = useState<File | null>(null);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
   const [launchModeOverride, setLaunchModeOverride] = useState<TestMode | null>(null);
   const [showUpload, setShowUpload] = useState(false);
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
+  const [showNewLesson, setShowNewLesson] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [serverGoogleClientId, setServerGoogleClientId] = useState('');
+
   const cloudSyncReadyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   const worksheetSyncTimerRef = useRef<number | null>(null);
+  const lessonSyncTimerRef = useRef<number | null>(null);
   const settingsSyncTimerRef = useRef<number | null>(null);
 
   const syncCloudNow = useCallback((nextTests: TestDocument[]) => {
@@ -111,6 +155,26 @@ export const App: React.FC = () => {
     []
   );
 
+  const syncLessonsCloudNow = useCallback((nextLessons: LessonDocument[]) => {
+    if (!cloudSyncReadyRef.current) return;
+    if (lessonSyncTimerRef.current) {
+      window.clearTimeout(lessonSyncTimerRef.current);
+      lessonSyncTimerRef.current = null;
+    }
+    void saveCloudLessons(nextLessons);
+  }, []);
+
+  const scheduleLessonsCloudSync = useCallback((nextLessons: LessonDocument[]) => {
+    if (!cloudSyncReadyRef.current) return;
+    if (lessonSyncTimerRef.current) {
+      window.clearTimeout(lessonSyncTimerRef.current);
+    }
+    lessonSyncTimerRef.current = window.setTimeout(() => {
+      lessonSyncTimerRef.current = null;
+      void saveCloudLessons(nextLessons);
+    }, 300);
+  }, []);
+
   const scheduleSettingsCloudSync = useCallback((nextSettings: AppSettings) => {
     if (!cloudSyncReadyRef.current) return;
     if (settingsSyncTimerRef.current) {
@@ -122,7 +186,7 @@ export const App: React.FC = () => {
     }, 250);
   }, []);
 
-  // Load cloud tests, worksheets & settings whenever signed in
+  // Load cloud tests, worksheets, lessons & settings whenever signed in
   useEffect(() => {
     if (!user || user.isLocalDev) {
       cloudSyncReadyRef.current = false;
@@ -135,71 +199,96 @@ export const App: React.FC = () => {
         fetchCloudTests(),
         fetchCloudSettings(),
         fetchCloudWorksheets(),
-      ]).then(([testsResult, settingsResult, worksheetsResult]) => {
-        if (
-          !active ||
-          !testsResult ||
-          !testsResult.cloudEnabled ||
-          testsResult.needsReauth
-        ) {
-          cloudSyncReadyRef.current = false;
-          return;
-        }
+        fetchCloudLessons(),
+        fetchCloudProgress(),
+      ]).then(
+        ([testsResult, settingsResult, worksheetsResult, lessonsResult, progressResult]) => {
+          if (
+            !active ||
+            !testsResult ||
+            !testsResult.cloudEnabled ||
+            testsResult.needsReauth
+          ) {
+            cloudSyncReadyRef.current = false;
+            return;
+          }
 
-        cloudSyncReadyRef.current = true;
+          cloudSyncReadyRef.current = true;
 
-        if (testsResult.hasCloudState) {
-          saveTests(user.id, testsResult.tests);
-          setTests(testsResult.tests);
-        } else {
-          setTests((prev) => {
-            if (prev.length > 0) {
-              void saveCloudTests(prev);
+          if (testsResult.hasCloudState) {
+            saveTests(user.id, testsResult.tests);
+            setTests(testsResult.tests);
+          } else {
+            setTests((prev) => {
+              if (prev.length > 0) void saveCloudTests(prev);
+              return prev;
+            });
+          }
+
+          if (
+            worksheetsResult &&
+            worksheetsResult.cloudEnabled &&
+            !worksheetsResult.needsReauth
+          ) {
+            if (worksheetsResult.hasCloudState) {
+              setWorksheets((prev) => {
+                const localThumbMap = new Map(prev.map((w) => [w.id, w.savedScanPages]));
+                const merged = worksheetsResult.worksheets.map((w) => ({
+                  ...w,
+                  savedScanPages: w.savedScanPages ?? localThumbMap.get(w.id),
+                }));
+                saveWorksheets(user.id, merged);
+                return merged;
+              });
+            } else {
+              setWorksheets((prev) => {
+                if (prev.length > 0) void saveCloudWorksheets(prev);
+                return prev;
+              });
             }
-            return prev;
-          });
-        }
+          }
 
-        if (
-          worksheetsResult &&
-          worksheetsResult.cloudEnabled &&
-          !worksheetsResult.needsReauth
-        ) {
-          if (worksheetsResult.hasCloudState) {
-            setWorksheets((prev) => {
-              // Preserve local scan thumbnails on this device when merging cloud state
-              const localThumbMap = new Map(
-                prev.map((w) => [w.id, w.savedScanPages])
-              );
-              const merged = worksheetsResult.worksheets.map((w) => ({
-                ...w,
-                savedScanPages: w.savedScanPages ?? localThumbMap.get(w.id),
-              }));
-              saveWorksheets(user.id, merged);
-              return merged;
-            });
-          } else {
-            setWorksheets((prev) => {
-              if (prev.length > 0) {
-                void saveCloudWorksheets(prev);
-              }
-              return prev;
-            });
+          if (lessonsResult && lessonsResult.cloudEnabled && !lessonsResult.needsReauth) {
+            if (lessonsResult.hasCloudState) {
+              saveLessons(user.id, lessonsResult.lessons);
+              setLessons(lessonsResult.lessons);
+            } else {
+              setLessons((prev) => {
+                if (prev.length > 0) void saveCloudLessons(prev);
+                return prev;
+              });
+            }
+          }
+
+          if (
+            progressResult &&
+            progressResult.cloudEnabled &&
+            !progressResult.needsReauth
+          ) {
+            if (progressResult.hasCloudState) {
+              saveProgressRecords(user.id, progressResult.records);
+              setProgressRecords(progressResult.records);
+            } else {
+              setProgressRecords((prev) => {
+                if (prev.length > 0) void saveCloudProgress(prev);
+                return prev;
+              });
+            }
+          }
+
+          if (settingsResult && settingsResult.cloudEnabled && !settingsResult.needsReauth) {
+            if (settingsResult.hasCloudSettings && settingsResult.settings) {
+              saveSettings(settingsResult.settings, user.id);
+              setSettings(settingsResult.settings);
+            } else {
+              setSettings((prev) => {
+                void saveCloudSettings(prev);
+                return prev;
+              });
+            }
           }
         }
-
-        if (settingsResult && settingsResult.cloudEnabled && !settingsResult.needsReauth) {
-          if (settingsResult.hasCloudSettings && settingsResult.settings) {
-            saveSettings(settingsResult.settings, user.id);
-            setSettings(settingsResult.settings);
-          } else {
-            setSettings((prev) => {
-              void saveCloudSettings(prev);
-              return prev;
-            });
-          }
-        }
-      });
+      );
     };
 
     pullFromCloud();
@@ -209,6 +298,7 @@ export const App: React.FC = () => {
         document.visibilityState === 'visible' &&
         !syncTimerRef.current &&
         !worksheetSyncTimerRef.current &&
+        !lessonSyncTimerRef.current &&
         !settingsSyncTimerRef.current
       ) {
         pullFromCloud();
@@ -251,7 +341,10 @@ export const App: React.FC = () => {
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
-      if (lastX !== -1 && (Math.abs(e.clientX - lastX) > 4 || Math.abs(e.clientY - lastY) > 4)) {
+      if (
+        lastX !== -1 &&
+        (Math.abs(e.clientX - lastX) > 4 || Math.abs(e.clientY - lastY) > 4)
+      ) {
         document.documentElement.dataset.inputModality = 'pointer';
       }
       lastX = e.clientX;
@@ -278,9 +371,7 @@ export const App: React.FC = () => {
           setServerGoogleClientId(data.googleClientId);
         }
       })
-      .catch(() => {
-        // Ignore if API server isn't reachable yet
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -291,15 +382,21 @@ export const App: React.FC = () => {
     setUser(signedInUser);
     setTests(loadTests(signedInUser.id));
     setWorksheets(loadWorksheets(signedInUser.id));
+    setLessons(loadLessons(signedInUser.id));
+    setProgressRecords(loadProgressRecords(signedInUser.id));
     setSettings(loadSettings(signedInUser.id));
+    setDriveSyncStatus({ state: 'idle' });
+    setActiveTab('home');
     setActiveTestId(null);
     setActiveWorksheetId(null);
+    setActiveLessonId(null);
     setPendingWorksheetFile(null);
     setEditingTestId(null);
   }, []);
 
   const handleSignOut = useCallback(() => {
     cloudSyncReadyRef.current = false;
+    clearDriveTokenCache();
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
@@ -307,6 +404,10 @@ export const App: React.FC = () => {
     if (worksheetSyncTimerRef.current) {
       window.clearTimeout(worksheetSyncTimerRef.current);
       worksheetSyncTimerRef.current = null;
+    }
+    if (lessonSyncTimerRef.current) {
+      window.clearTimeout(lessonSyncTimerRef.current);
+      lessonSyncTimerRef.current = null;
     }
     if (settingsSyncTimerRef.current) {
       window.clearTimeout(settingsSyncTimerRef.current);
@@ -317,12 +418,18 @@ export const App: React.FC = () => {
     setUser(null);
     setTests([]);
     setWorksheets([]);
+    setLessons([]);
+    setProgressRecords([]);
+    setDriveSyncStatus({ state: 'idle' });
+    setActiveTab('home');
     setActiveTestId(null);
     setActiveWorksheetId(null);
+    setActiveLessonId(null);
     setPendingWorksheetFile(null);
     setEditingTestId(null);
     setShowUpload(false);
     setPendingUploadFile(null);
+    setShowNewLesson(false);
     setShowSettings(false);
   }, []);
 
@@ -331,6 +438,18 @@ export const App: React.FC = () => {
       setSettings(next);
       saveSettings(next, user?.id);
       scheduleSettingsCloudSync(next);
+    },
+    [user, scheduleSettingsCloudSync]
+  );
+
+  const handlePatchSettings = useCallback(
+    (partial: Partial<AppSettings>) => {
+      setSettings((prev) => {
+        const next: AppSettings = { ...prev, ...partial };
+        saveSettings(next, user?.id);
+        scheduleSettingsCloudSync(next);
+        return next;
+      });
     },
     [user, scheduleSettingsCloudSync]
   );
@@ -347,6 +466,7 @@ export const App: React.FC = () => {
     });
   }, [user, scheduleSettingsCloudSync]);
 
+  // Tests handlers
   const handleOpenTest = useCallback(
     (testId: string) => {
       if (!user) return;
@@ -391,6 +511,35 @@ export const App: React.FC = () => {
     [user, syncCloudNow]
   );
 
+  const handleLaunchSavedTest = useCallback(
+    (testId: string, launchMode: TestMode) => {
+      if (!user) return;
+      setTests((prev) => {
+        const next = touchTestOpened(user.id, prev, testId);
+        scheduleCloudSync(next);
+        return next;
+      });
+      setShowUpload(false);
+      setPendingUploadFile(null);
+      setLaunchModeOverride(launchMode);
+      setActiveTestId(testId);
+    },
+    [user, scheduleCloudSync]
+  );
+
+  const handleUpdateProgress = useCallback(
+    (progress: TestProgress) => {
+      if (!user || !activeTestId) return;
+      setTests((prev) => {
+        const next = updateTestProgress(user.id, prev, activeTestId, progress);
+        scheduleCloudSync(next);
+        return next;
+      });
+    },
+    [user, activeTestId, scheduleCloudSync]
+  );
+
+  // Worksheets handlers
   const handleOpenWorksheet = useCallback(
     (worksheetId: string) => {
       if (!user) return;
@@ -437,32 +586,136 @@ export const App: React.FC = () => {
     [user, syncWorksheetsCloudNow]
   );
 
-  const handleLaunchSavedTest = useCallback(
-    (testId: string, launchMode: TestMode) => {
+  // Lessons handlers
+  const handleOpenLesson = useCallback(
+    (lessonId: string) => {
       if (!user) return;
-      setTests((prev) => {
-        const next = touchTestOpened(user.id, prev, testId);
-        scheduleCloudSync(next);
+      setLessons((prev) => {
+        const next = touchLessonOpened(user.id, prev, lessonId);
+        scheduleLessonsCloudSync(next);
         return next;
       });
-      setShowUpload(false);
-      setPendingUploadFile(null);
-      setLaunchModeOverride(launchMode);
-      setActiveTestId(testId);
+      setShowNewLesson(false);
+      setActiveLessonId(lessonId);
     },
-    [user, scheduleCloudSync]
+    [user, scheduleLessonsCloudSync]
   );
 
-  const handleUpdateProgress = useCallback(
-    (progress: TestProgress) => {
-      if (!user || !activeTestId) return;
-      setTests((prev) => {
-        const next = updateTestProgress(user.id, prev, activeTestId, progress);
-        scheduleCloudSync(next);
+  const handleLessonSaved = useCallback(
+    (savedLesson: LessonDocument) => {
+      if (!user) return;
+      setLessons((prev) => {
+        const exists = prev.some((l) => l.id === savedLesson.id);
+        const next = exists
+          ? prev.map((l) => (l.id === savedLesson.id ? savedLesson : l))
+          : [savedLesson, ...prev];
+        const sorted = sortLessonsByRecent(next);
+        saveLessons(user.id, sorted);
+        syncLessonsCloudNow(sorted);
+        return sorted;
+      });
+    },
+    [user, syncLessonsCloudNow]
+  );
+
+  const handleDeleteLesson = useCallback(
+    (lessonId: string) => {
+      if (!user) return;
+      setLessons((prev) => {
+        const next = prev.filter((l) => l.id !== lessonId);
+        saveLessons(user.id, next);
+        syncLessonsCloudNow(next);
+        return next;
+      });
+      setActiveLessonId((curr) => (curr === lessonId ? null : curr));
+    },
+    [user, syncLessonsCloudNow]
+  );
+
+  const handleUpdateLessonProgress = useCallback(
+    (progress: LessonProgress) => {
+      if (!user || !activeLessonId) return;
+      setLessons((prev) => {
+        const next = updateLessonProgress(user.id, prev, activeLessonId, progress);
+        scheduleLessonsCloudSync(next);
         return next;
       });
     },
-    [user, activeTestId, scheduleCloudSync]
+    [user, activeLessonId, scheduleLessonsCloudSync]
+  );
+
+  const googleClientId = getGoogleClientId(serverGoogleClientId);
+
+  const handleSyncProgressToDrive = useCallback(
+    async (
+      recordsOverride?: LessonSessionRecord[],
+      interactive = true
+    ): Promise<DriveSyncResult> => {
+      const targetRecords = recordsOverride ?? progressRecords;
+      if (targetRecords.length === 0) {
+        return {
+          ok: false,
+          folderName: 'Magenta Progress',
+          sheetName: 'Magenta Lesson Progress',
+          error: 'Complete a lesson first before saving to Google Drive.',
+        };
+      }
+      setDriveSyncStatus({
+        state: 'saving',
+        message: 'Saving progress spreadsheet to Google Drive…',
+      });
+      const result = await saveProgressToGoogleDrive({
+        clientId: googleClientId,
+        records: targetRecords,
+        interactive,
+      });
+
+      if (result.ok) {
+        const now = Date.now();
+        setDriveSyncStatus({
+          state: 'saved',
+          message: `Saved "${result.sheetName}" inside "${result.folderName}" in Google Drive.`,
+          webViewLink: result.webViewLink,
+        });
+        if (user) {
+          setProgressRecords((prev) => {
+            const stamped = prev.map((r) => ({ ...r, syncedToDriveAt: now }));
+            saveProgressRecords(user.id, stamped);
+            if (cloudSyncReadyRef.current) void saveCloudProgress(stamped);
+            return stamped;
+          });
+        }
+      } else {
+        setDriveSyncStatus({
+          state: 'error',
+          message: result.error,
+        });
+      }
+      return result;
+    },
+    [googleClientId, progressRecords, user]
+  );
+
+  const handleDownloadProgressCsv = useCallback(() => {
+    if (progressRecords.length === 0) return;
+    downloadProgressCsv(progressRecords);
+  }, [progressRecords]);
+
+  const handleSessionCompleted = useCallback(
+    (record: LessonSessionRecord) => {
+      if (!user) return;
+      const updated = appendProgressRecord(user.id, progressRecords, record);
+      setProgressRecords(updated);
+      if (cloudSyncReadyRef.current) {
+        void saveCloudProgress(updated);
+      }
+      if (settings.autoSaveDriveProgress) {
+        void handleSyncProgressToDrive(updated, true);
+      } else {
+        setDriveSyncStatus({ state: 'idle' });
+      }
+    },
+    [user, progressRecords, settings.autoSaveDriveProgress, handleSyncProgressToDrive]
   );
 
   const activeTest = useMemo(
@@ -475,12 +728,15 @@ export const App: React.FC = () => {
     [worksheets, activeWorksheetId]
   );
 
+  const activeLesson = useMemo(
+    () => lessons.find((l) => l.id === activeLessonId) ?? null,
+    [lessons, activeLessonId]
+  );
+
   const editingTest = useMemo(
     () => tests.find((t) => t.id === editingTestId) ?? null,
     [tests, editingTestId]
   );
-
-  const googleClientId = getGoogleClientId(serverGoogleClientId);
 
   if (!user) {
     return (
@@ -510,10 +766,35 @@ export const App: React.FC = () => {
     );
   }
 
+  if (activeLesson) {
+    return (
+      <LessonModeView
+        key={activeLesson.id}
+        lesson={activeLesson}
+        settings={settings}
+        onUpdateProgress={handleUpdateLessonProgress}
+        onUpdateSettings={handlePatchSettings}
+        onSessionCompleted={handleSessionCompleted}
+        onSyncProgressToDrive={() => handleSyncProgressToDrive()}
+        onDownloadProgressCsv={handleDownloadProgressCsv}
+        driveSyncStatus={driveSyncStatus}
+        onToggleTheme={handleToggleTheme}
+        onExitHome={() => {
+          setActiveLessonId(null);
+          setActiveTab('lessons');
+        }}
+      />
+    );
+  }
+
   if (pendingWorksheetFile || activeWorksheet) {
     return (
       <WorksheetCleanerView
-        key={pendingWorksheetFile ? `file-${pendingWorksheetFile.name}-${pendingWorksheetFile.lastModified}` : activeWorksheet?.id}
+        key={
+          pendingWorksheetFile
+            ? `file-${pendingWorksheetFile.name}-${pendingWorksheetFile.lastModified}`
+            : activeWorksheet?.id
+        }
         initialFile={pendingWorksheetFile}
         initialWorksheet={pendingWorksheetFile ? null : activeWorksheet}
         settings={settings}
@@ -532,9 +813,17 @@ export const App: React.FC = () => {
     <>
       <HomeView
         user={user}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         tests={tests}
         worksheets={worksheets}
+        lessons={lessons}
+        progressRecords={progressRecords}
         settings={settings}
+        driveSyncStatus={driveSyncStatus}
+        onUpdateSettings={handlePatchSettings}
+        onSyncProgressToDrive={() => handleSyncProgressToDrive()}
+        onDownloadProgressCsv={handleDownloadProgressCsv}
         onFileSelected={(file) => {
           setPendingUploadFile(file);
           setShowUpload(true);
@@ -543,14 +832,23 @@ export const App: React.FC = () => {
           setActiveWorksheetId(null);
           setPendingWorksheetFile(file);
         }}
+        onOpenNewLesson={() => setShowNewLesson(true)}
+        onLoadSampleLesson={() => {
+          const sample = createSampleWonderLesson();
+          handleLessonSaved(sample);
+        }}
         onOpenTest={handleOpenTest}
         onOpenWorksheet={handleOpenWorksheet}
+        onOpenLesson={handleOpenLesson}
         onEditTest={(id) => setEditingTestId(id)}
         onDeleteWorksheet={handleDeleteWorksheet}
+        onDeleteLesson={handleDeleteLesson}
         onOpenSettings={() => setShowSettings(true)}
         onToggleTheme={handleToggleTheme}
         onSignOut={handleSignOut}
-        isModalOpen={showUpload || showSettings || Boolean(editingTestId)}
+        isModalOpen={
+          showUpload || showNewLesson || showSettings || Boolean(editingTestId)
+        }
       />
 
       <TestEditorModal
@@ -570,6 +868,13 @@ export const App: React.FC = () => {
         }}
         onTestSaved={handleTestSaved}
         onLaunchTest={handleLaunchSavedTest}
+      />
+
+      <NewLessonModal
+        isOpen={showNewLesson}
+        onClose={() => setShowNewLesson(false)}
+        onLessonSaved={handleLessonSaved}
+        onLaunchLesson={handleOpenLesson}
       />
 
       <SettingsModal

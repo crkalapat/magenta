@@ -227,6 +227,41 @@ textarea:focus-visible {
   gap: clamp(24px, 3vw, 48px);
 }
 
+/* Dedicated wide landscape stage for the high-contrast talking letterboard */
+.lesson-spell-stage--landscape {
+  grid-template-columns: minmax(0, 0.68fr) minmax(0, 1.32fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: clamp(20px, 2.5vw, 36px);
+}
+
+/* High-contrast black letterboard tiles: open space by default, unmistakable ring on arrow focus */
+.spellboard-tile {
+  outline: none;
+  background-color: transparent;
+  border-color: transparent;
+  transition:
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+[data-input-modality="keyboard"] .spellboard-tile[data-focused="true"] {
+  background-color: rgba(238, 76, 143, 0.22) !important;
+  border-color: #ff62a3 !important;
+  box-shadow: 0 0 0 3px #111115, 0 0 0 6px #ff62a3, 0 0 24px rgba(255, 98, 163, 0.45) !important;
+  transform: scale(1.08);
+  position: relative;
+  z-index: 10;
+}
+
+@media (hover: hover) {
+  [data-input-modality="pointer"] .spellboard-tile:not(:disabled):hover {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+    border-color: rgba(255, 255, 255, 0.26) !important;
+  }
+}
+
 /* Clean, high-contrast print layout for Cleaned Scan & Large-Print Worksheets */
 @media print {
   @page {

@@ -1,6 +1,19 @@
-import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
-import type { AppSettings, GeminiModelId, TestMode } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import { Volume2, X } from 'lucide-react';
+import type {
+  AppSettings,
+  GeminiModelId,
+  TestMode,
+  VisualPromptLevel,
+  VoiceStyle,
+} from '../../shared/types';
+import {
+  VOICE_SPEED_PRESETS,
+  VOICE_STYLE_PRESETS,
+  getGroupedEnglishVoices,
+  speakVoiceSample,
+  subscribeVoicesChanged,
+} from '../lib/speech';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -9,14 +22,27 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+const PROMPT_OPTIONS: { id: VisualPromptLevel; label: string }[] = [
+  { id: 'full', label: 'Full' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'subtle', label: 'Subtle' },
+  { id: 'off', label: 'Off' },
+];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
   onUpdateSettings,
   onClose,
 }) => {
+  const [groupedVoices, setGroupedVoices] = useState(() => getGroupedEnglishVoices());
+
   useEffect(() => {
     if (!isOpen) return;
+    setGroupedVoices(getGroupedEnglishVoices());
+    const unsub = subscribeVoicesChanged(() => {
+      setGroupedVoices(getGroupedEnglishVoices());
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -24,10 +50,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      unsub();
+      window.removeEventListener('keydown', onKey);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
+
+  const currentPromptLevel: VisualPromptLevel = settings.visualPromptLevel ?? 'medium';
+  const autoFadeOn = settings.autoFadeVisualPrompts ?? true;
+  const autoSaveDriveOn = Boolean(settings.autoSaveDriveProgress);
+  const currentVoiceStyle: VoiceStyle = settings.voiceStyle ?? 'human_warm';
+  const currentVoiceURI = settings.voiceURI ?? '';
+  const currentVoiceRate = settings.voiceRate ?? 1.0;
 
   return (
     <div
@@ -39,7 +75,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        className="w-full max-w-lg rounded-2xl border overflow-hidden"
+        className="w-full max-w-lg max-h-[88vh] rounded-2xl border flex flex-col overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-modal)',
           borderColor: 'var(--border-subtle)',
@@ -48,7 +84,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="px-7 py-5 border-b flex items-center justify-between"
+          className="px-7 py-5 border-b flex items-center justify-between shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <h2
@@ -72,9 +108,193 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="px-7 py-6 space-y-6">
+        <div className="px-7 py-6 space-y-6 overflow-y-auto">
+          {/* Voice & Speaking Style (Human vs. Robotic) */}
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div
+                  className="text-xs font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Voice &amp; Speaking Style
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Compare natural human voices with steady robotic voices
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => speakVoiceSample(settings)}
+                className="h-8 px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-soft-border)',
+                  color: 'var(--accent-ink)',
+                }}
+              >
+                <Volume2 size={14} />
+                <span>Test Voice</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {VOICE_STYLE_PRESETS.map((preset) => {
+                const active = currentVoiceStyle === preset.id && !currentVoiceURI;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      const nextSettings: AppSettings = {
+                        ...settings,
+                        voiceStyle: preset.id,
+                        voiceURI: '',
+                      };
+                      onUpdateSettings(nextSettings);
+                      speakVoiceSample(nextSettings);
+                    }}
+                    className="text-left p-3 rounded-xl border transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-canvas)',
+                      borderColor: active
+                        ? 'var(--accent-ring)'
+                        : 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-sm font-semibold"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {preset.label}
+                      </span>
+                      <span
+                        className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded"
+                        style={{
+                          backgroundColor:
+                            preset.category === 'Human'
+                              ? 'rgba(18, 113, 73, 0.14)'
+                              : 'var(--bg-surface-subtle)',
+                          color:
+                            preset.category === 'Human'
+                              ? 'var(--correct)'
+                              : 'var(--text-secondary)',
+                        }}
+                      >
+                        {preset.category}
+                      </span>
+                    </div>
+                    <div
+                      className="text-xs mt-1 leading-snug"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {preset.description}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Optional Specific Device Voice Picker */}
+            {(groupedVoices.human.length > 0 || groupedVoices.robotic.length > 0) && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="settings-device-voice"
+                  className="block text-xs font-semibold"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Specific Voice on This Device (Optional)
+                </label>
+                <select
+                  id="settings-device-voice"
+                  value={currentVoiceURI}
+                  onChange={(e) => {
+                    const nextSettings: AppSettings = {
+                      ...settings,
+                      voiceURI: e.target.value,
+                    };
+                    onUpdateSettings(nextSettings);
+                    speakVoiceSample(nextSettings);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl border text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="">Auto — Best match for selected style</option>
+                  {groupedVoices.human.length > 0 && (
+                    <optgroup label="Natural / Human-Sounding Voices">
+                      {groupedVoices.human.map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {groupedVoices.robotic.length > 0 && (
+                    <optgroup label="Classic / Robotic Voices">
+                      {groupedVoices.robotic.map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            )}
+
+            {/* Speaking Speed Selector */}
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Speaking Speed
+              </div>
+              <div
+                className="inline-flex rounded-xl p-1 border shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {VOICE_SPEED_PRESETS.map((sp) => {
+                  const active = Math.abs(currentVoiceRate - sp.rate) < 0.06;
+                  return (
+                    <button
+                      key={sp.label}
+                      type="button"
+                      onClick={() => {
+                        const nextSettings: AppSettings = {
+                          ...settings,
+                          voiceRate: sp.rate,
+                        };
+                        onUpdateSettings(nextSettings);
+                        speakVoiceSample(nextSettings);
+                      }}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                        color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        boxShadow: active ? 'var(--shadow-card)' : 'none',
+                      }}
+                    >
+                      {sp.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* Model Selection */}
-          <div className="space-y-3">
+          <div
+            className="pt-6 border-t space-y-3"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
             <div
               className="text-xs font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-secondary)' }}
@@ -282,6 +502,128 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
               />
             </button>
+          </div>
+
+          {/* Letterboard Visual Prompts & Progress Tracking */}
+          <div
+            className="pt-6 border-t space-y-4"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Letterboard Visual Prompts &amp; Progress
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Visual Prompt Level
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Guides the next letter on the board and can fade over time
+                </div>
+              </div>
+              <div
+                className="inline-flex rounded-xl p-1 border shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {PROMPT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, visualPromptLevel: opt.id })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold"
+                    style={{
+                      backgroundColor:
+                        currentPromptLevel === opt.id ? 'var(--bg-surface)' : 'transparent',
+                      color:
+                        currentPromptLevel === opt.id
+                          ? 'var(--text-primary)'
+                          : 'var(--text-secondary)',
+                      boxShadow:
+                        currentPromptLevel === opt.id ? 'var(--shadow-card)' : 'none',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Auto-Fade Visual Prompts
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Steps prompts down gently after accurate spelling
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoFadeOn}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    autoFadeVisualPrompts: !autoFadeOn,
+                  })
+                }
+                className="w-11 h-6 rounded-full p-0.5 transition-colors shrink-0"
+                style={{
+                  backgroundColor: autoFadeOn ? 'var(--accent)' : 'var(--border-strong)',
+                }}
+              >
+                <span
+                  className="block w-5 h-5 rounded-full bg-white transition-transform"
+                  style={{
+                    transform: autoFadeOn ? 'translateX(20px)' : 'translateX(0)',
+                  }}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Auto-Save Progress to Google Drive
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Updates your progress spreadsheet after each finished lesson
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSaveDriveOn}
+                onClick={() =>
+                  onUpdateSettings({
+                    ...settings,
+                    autoSaveDriveProgress: !autoSaveDriveOn,
+                  })
+                }
+                className="w-11 h-6 rounded-full p-0.5 transition-colors shrink-0"
+                style={{
+                  backgroundColor: autoSaveDriveOn
+                    ? 'var(--accent)'
+                    : 'var(--border-strong)',
+                }}
+              >
+                <span
+                  className="block w-5 h-5 rounded-full bg-white transition-transform"
+                  style={{
+                    transform: autoSaveDriveOn ? 'translateX(20px)' : 'translateX(0)',
+                  }}
+                />
+              </button>
+            </div>
           </div>
         </div>
       </div>
