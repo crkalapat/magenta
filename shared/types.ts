@@ -29,6 +29,18 @@ export interface Question {
   explanation?: string;
 }
 
+export interface PracticeVariantState {
+  round: number;
+  numbersChanged: boolean;
+  questions: Question[];
+  answers: Record<string, ChoiceId>;
+  currentIndex: number;
+  generatedAt: number;
+  completedAt?: number;
+  changedCount?: number;
+  source?: 'ai' | 'local' | 'shuffle';
+}
+
 export interface TestProgress {
   currentIndex: number;
   mode: TestMode;
@@ -42,6 +54,12 @@ export interface TestProgress {
     correct: number;
     total: number;
   };
+  /** Active Practice Mode session (always keeps original test.questions intact). */
+  practiceSession?: PracticeVariantState;
+  /** Previous choice-text orders per question ID so a new practice round never repeats the same order. */
+  lastChoiceOrders?: Record<string, string[]>;
+  /** Previous correct choice letter per question ID so answer positions stay varied across runs. */
+  lastCorrectChoiceIds?: Record<string, ChoiceId>;
 }
 
 export interface TestDocument {
@@ -83,6 +101,13 @@ export interface ParsePdfResponse {
     questionCount: number;
     syntheticChoiceCount: number;
   };
+}
+
+export interface VaryTestResponse {
+  questions: Question[];
+  changedCount: number;
+  totalCount: number;
+  modelUsed: string;
 }
 
 export type ScanPreset = 'crisp' | 'bold' | 'smooth';

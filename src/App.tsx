@@ -100,6 +100,7 @@ export const App: React.FC = () => {
   const [pendingWorksheetFile, setPendingWorksheetFile] = useState<File | null>(null);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
   const [launchModeOverride, setLaunchModeOverride] = useState<TestMode | null>(null);
+  const [launchVaryNumbers, setLaunchVaryNumbers] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
   const [showNewLesson, setShowNewLesson] = useState(false);
@@ -476,6 +477,7 @@ export const App: React.FC = () => {
         return next;
       });
       setLaunchModeOverride(null);
+      setLaunchVaryNumbers(false);
       setActiveTestId(testId);
     },
     [user, scheduleCloudSync]
@@ -512,7 +514,7 @@ export const App: React.FC = () => {
   );
 
   const handleLaunchSavedTest = useCallback(
-    (testId: string, launchMode: TestMode) => {
+    (testId: string, launchMode: TestMode, varyNumbers = false) => {
       if (!user) return;
       setTests((prev) => {
         const next = touchTestOpened(user.id, prev, testId);
@@ -522,6 +524,7 @@ export const App: React.FC = () => {
       setShowUpload(false);
       setPendingUploadFile(null);
       setLaunchModeOverride(launchMode);
+      setLaunchVaryNumbers(Boolean(varyNumbers && launchMode === 'practice'));
       setActiveTestId(testId);
     },
     [user, scheduleCloudSync]
@@ -755,12 +758,15 @@ export const App: React.FC = () => {
         key={activeTest.id}
         test={activeTest}
         initialMode={launchModeOverride ?? settings.defaultMode}
+        forceInitialMode={Boolean(launchModeOverride)}
+        initialVaryNumbers={launchVaryNumbers}
         settings={settings}
         onUpdateProgress={handleUpdateProgress}
         onToggleTheme={handleToggleTheme}
         onExitHome={() => {
           setActiveTestId(null);
           setLaunchModeOverride(null);
+          setLaunchVaryNumbers(false);
         }}
       />
     );

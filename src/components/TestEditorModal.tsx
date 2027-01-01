@@ -18,20 +18,31 @@ interface TestEditorModalProps {
   onClose: () => void;
 }
 
-const CHOICE_IDS: ChoiceId[] = ['A', 'B', 'C', 'D'];
+const CHOICE_IDS: ChoiceId[] = ['A', 'B', 'C'];
 
 function relabelChoices(choices: Question['choices'], correctId: ChoiceId): {
   choices: Question['choices'];
   correctChoiceId: ChoiceId;
 } {
-  const oldCorrectIndex = choices.findIndex((c) => c.id === correctId);
-  const relabeled = choices.slice(0, 4).map((c, idx) => ({
+  const oldCorrectIndex = Math.max(
+    0,
+    choices.findIndex((c) => c.id === correctId)
+  );
+  const correctRef = choices[oldCorrectIndex];
+  let trimmed = choices;
+  if (choices.length > 3 && correctRef) {
+    const distractors = choices.filter((_, i) => i !== oldCorrectIndex).slice(0, 2);
+    const keepSet = new Set([correctRef, ...distractors]);
+    trimmed = choices.filter((c) => keepSet.has(c)).slice(0, 3);
+  }
+  const relabeled = trimmed.map((c, idx) => ({
     ...c,
     id: CHOICE_IDS[idx],
   }));
+  const newCorrectIdx = correctRef ? trimmed.indexOf(correctRef) : 0;
   const nextCorrect =
-    oldCorrectIndex >= 0 && oldCorrectIndex < relabeled.length
-      ? relabeled[oldCorrectIndex].id
+    newCorrectIdx >= 0 && newCorrectIdx < relabeled.length
+      ? relabeled[newCorrectIdx].id
       : relabeled[0].id;
   return { choices: relabeled, correctChoiceId: nextCorrect };
 }
@@ -126,7 +137,7 @@ export const TestEditorModal: React.FC<TestEditorModalProps> = ({
   };
 
   const handleAddChoice = () => {
-    if (!activeQuestion || activeQuestion.choices.length >= 4) return;
+    if (!activeQuestion || activeQuestion.choices.length >= 3) return;
     const nextId = CHOICE_IDS[activeQuestion.choices.length];
     updateQuestion(selectedIdx, (q) => ({
       ...q,
@@ -455,7 +466,7 @@ export const TestEditorModal: React.FC<TestEditorModalProps> = ({
                   >
                     Choices
                   </span>
-                  {activeQuestion.choices.length < 4 && (
+                  {activeQuestion.choices.length < 3 && (
                     <button
                       type="button"
                       onClick={handleAddChoice}

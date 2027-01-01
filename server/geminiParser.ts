@@ -34,13 +34,13 @@ const TEST_RESPONSE_SCHEMA: Schema = {
           choices: {
             type: Type.ARRAY,
             description:
-              'Between 2 and 4 answer choices. Keep the PDF original choices when present (up to 4). Generate plausible synthetic wrong choices only if a question is open-ended or missing choices.',
+              'Between 2 and 3 answer choices (maximum 3: A, B, C). If the PDF has 4 or more choices, keep the correct answer plus the 2 strongest distractors. Generate plausible synthetic wrong choices only if a question is open-ended or missing choices.',
             items: {
               type: Type.OBJECT,
               properties: {
                 id: {
                   type: Type.STRING,
-                  description: 'Single uppercase letter: A, B, C, or D.',
+                  description: 'Single uppercase letter: A, B, or C.',
                 },
                 text: {
                   type: Type.STRING,
@@ -59,7 +59,7 @@ const TEST_RESPONSE_SCHEMA: Schema = {
           correctChoiceId: {
             type: Type.STRING,
             description:
-              'The uppercase letter (A, B, C, or D) of the correct answer. Use any Answer Key pages in the PDF if present; otherwise solve accurately.',
+              'The uppercase letter (A, B, or C) of the correct answer. Use any Answer Key pages in the PDF if present; otherwise solve accurately.',
           },
           explanation: {
             type: Type.STRING,
@@ -79,16 +79,17 @@ const PARSER_SYSTEM_INSTRUCTION = `You convert uploaded PDF tests, quizzes, and 
 Follow these strict rules:
 1. Extract EVERY question in document order. Do NOT turn Answer Key pages, cover sheets, or instruction-only headers into questions.
 2. If the PDF contains an Answer Key (e.g. at the end of the document), carefully match every question to its official correct answer from the key.
-3. Answer choice count policy:
-   - If a question already has 2, 3, or 4 multiple-choice options in the PDF, PRESERVE those exact options (do NOT add extra synthetic options unless an option is missing or corrupted).
-   - If a question has more than 4 options, keep the correct option plus the 3 strongest distractors (4 total, relabeled A–D).
-   - If a question is open-ended, fill-in-the-blank, or short-answer with no choices, solve it accurately, create 3 plausible wrong distractors + 1 correct answer (4 total), shuffle the correct answer position naturally across A–D, and mark the AI-generated choices with isSynthetic: true.
+3. Answer choice count policy (MAXIMUM 3 choices — A, B, or C):
+   - NEVER output more than 3 answer choices per question.
+   - If a question already has 2 or 3 multiple-choice options in the PDF, PRESERVE those exact options (relabelled A–C).
+   - If a question has 4 or more options in the PDF, keep the EXACT correct option plus the 2 strongest distractors (3 total, relabeled A–C).
+   - If a question is open-ended, fill-in-the-blank, or short-answer with no choices, solve it accurately, create 2 plausible wrong distractors + 1 correct answer (3 total), shuffle the correct answer position naturally across A–C, and mark the AI-generated choices with isSynthetic: true.
 4. Math & typography formatting:
    - Wrap fractions, mixed numbers, algebraic expressions, and math symbols in inline LaTeX using single dollar signs ($...$).
    - Examples: "$6\\frac{5}{8}$", "$\\frac{3}{12} + \\frac{1}{12} = ?$", "$5 \\div 8$", "$-12 \\times (-3)$", "$\\frac{x}{42} = \\frac{3}{7}$", "$7x = 126$".
    - For literal currency like "$280" or "$40 per hour", NEVER wrap plain currency in LaTeX dollar delimiters — keep "$280" as plain text or write "\\$280" only if inside math. Specifically, outside $...$, plain "$280" followed by a number is safe when there is no closing "$", or simply write "USD" only if ambiguous. Best practice: keep currency outside math mode like "Calculate the unit rate for $280 earned in 7 hours." with no second "$" in that text, or only use $...$ around actual math expressions.
 5. Keep prompts concise, clean, and faithful to the original wording. Use \\n to separate distinct lines/sentences in multi-line prompts.
-6. Ensure every question has a valid correctChoiceId matching one of its choice IDs.`;
+6. Ensure every question has a valid correctChoiceId matching one of its choice IDs (A, B, or C).`;
 
 interface RawParsedResponse {
   title?: string;
@@ -127,18 +128,30 @@ function normalizeParsedResult(
     const prompt = (item.prompt || '').trim();
     if (!prompt) continue;
 
-    const rawChoices = (item.choices || [])
-      .filter((c) => typeof c?.text === 'string' && c.text.trim().length > 0)
-      .slice(0, 4);
+    const allValidChoices = (item.choices || []).filter(
+      (c) => typeof c?.text === 'string' && c.text.trim().length > 0
+    );
 
-    if (rawChoices.length < 2) continue;
+    if (allValidChoices.length < 2) continue;
 
-    // Map choices cleanly to A, B, C, D and preserve mapping for correctChoiceId
-    const oldIdToNewId = new Map<string, ChoiceId>();
-    const choices = rawChoices.map((choice, idx) => {
+    const rawCorrect = (item.correctChoiceId || '').trim().toUpperCase().replace(/[^A-D]/g, '');
+    const correctIdxInAll = allValidChoices.findIndex(
+      (c) => (c.id || '').trim().toUpperCase().replace(/[^A-D]/g, '') === rawCorrect
+    );
+    const resolvedCorrectIdx = correctIdxInAll >= 0 ? correctIdxInAll : 0;
+
+    // Enforce maximum of 3 choices (A–C) while ALWAYS preserving the correct choice
+    let trimmedRaw = allValidChoices;
+    if (allValidChoices.length > 3) {
+      const correctItem = allValidChoices[resolvedCorrectIdx];
+      const distractors = allValidChoices.filter((_, idx) => idx !== resolvedCorrectIdx).slice(0, 2);
+      const keepSet = new Set([correctItem, ...distractors]);
+      trimmedRaw = allValidChoices.filter((c) => keepSet.has(c)).slice(0, 3);
+    }
+
+    const correctItemRef = allValidChoices[resolvedCorrectIdx];
+    const choices = trimmedRaw.map((choice, idx) => {
       const newId = VALID_CHOICE_IDS[idx];
-      const oldId = (choice.id || '').trim().toUpperCase().replace(/[^A-D]/g, '');
-      if (oldId) oldIdToNewId.set(oldId, newId);
       const isSynthetic = Boolean(choice.isSynthetic);
       if (isSynthetic) syntheticChoiceCount++;
       return {
@@ -148,10 +161,8 @@ function normalizeParsedResult(
       };
     });
 
-    const rawCorrect = (item.correctChoiceId || '').trim().toUpperCase().replace(/[^A-D]/g, '');
-    const mappedCorrect =
-      oldIdToNewId.get(rawCorrect) ??
-      (choices.some((c) => c.id === rawCorrect) ? (rawCorrect as ChoiceId) : choices[0].id);
+    const newCorrectIdx = Math.max(0, trimmedRaw.indexOf(correctItemRef));
+    const mappedCorrect = VALID_CHOICE_IDS[newCorrectIdx] ?? choices[0].id;
 
     questions.push({
       id: `q-${i + 1}`,
@@ -233,7 +244,7 @@ export async function parsePdfWithGemini(params: {
             parts: [
               pdfPart,
               {
-                text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, preserve existing multiple-choice answers (2–4 options), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
+                text: `Convert this PDF ("${fileName}") into the Magenta test JSON format. Extract every question cleanly, limit every multiple-choice question to at most 3 choices (2–3 options labeled A–C, always keeping the correct answer), synthesize plausible wrong answers only where choices are missing, and match any Answer Key pages accurately.`,
               },
             ],
           },

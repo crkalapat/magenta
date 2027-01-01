@@ -650,7 +650,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const renderTestCard = (test: TestDocument, tileIndex: number, showKindTag?: boolean) => {
     const isFocused = zone === 'grid' && gridIdx === tileIndex;
-    const answeredCount = Object.keys(test.progress?.answers || {}).length;
+    const answeredCount =
+      test.progress?.mode === 'practice' && test.progress.practiceSession
+        ? Object.keys(test.progress.practiceSession.answers || {}).length
+        : Object.keys(test.progress?.answers || {}).length;
     const totalCount = test.questions.length;
     const progressPct = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
     const bestScore = test.progress?.bestScore;

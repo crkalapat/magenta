@@ -11,6 +11,9 @@
     },
     "api/generate-lesson.ts": {
       "maxDuration": 60
+    },
+    "api/vary-test.ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
