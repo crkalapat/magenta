@@ -127,7 +127,7 @@ const LESSON_RESPONSE_SCHEMA: Schema = {
                 choices: {
                   type: Type.ARRAY,
                   description:
-                    '3 or 4 concise multiple-choice options labeled A–D (so learners can also answer in Choices mode).',
+                    '2 or 3 concise multiple-choice options labeled A–C (maximum 3, so learners can also answer in Choices mode).',
                   items: {
                     type: Type.OBJECT,
                     properties: {
@@ -268,29 +268,37 @@ function normalizeLessonResult(
       const prompt = (rawQ?.prompt || '').trim();
       if (!prompt) continue;
 
-      const rawChoices = (rawQ?.choices || [])
-        .filter((c) => typeof c?.text === 'string' && c.text.trim().length > 0)
-        .slice(0, 4);
-      if (rawChoices.length < 2) continue;
-
-      const oldIdToNewId = new Map<string, ChoiceId>();
-      const choices = rawChoices.map((choice, idx) => {
-        const newId = VALID_CHOICE_IDS[idx];
-        const oldId = (choice.id || '').trim().toUpperCase().replace(/[^A-D]/g, '');
-        if (oldId) oldIdToNewId.set(oldId, newId);
-        return {
-          id: newId,
-          text: choice.text!.trim(),
-        };
-      });
+      const allValidChoices = (rawQ?.choices || []).filter(
+        (c) => typeof c?.text === 'string' && c.text.trim().length > 0
+      );
+      if (allValidChoices.length < 2) continue;
 
       const rawCorrect = (rawQ?.correctChoiceId || '')
         .trim()
         .toUpperCase()
         .replace(/[^A-D]/g, '');
-      const mappedCorrect =
-        oldIdToNewId.get(rawCorrect) ??
-        (choices.some((c) => c.id === rawCorrect) ? (rawCorrect as ChoiceId) : choices[0].id);
+      const correctIdxInAll = allValidChoices.findIndex(
+        (c) => (c.id || '').trim().toUpperCase().replace(/[^A-D]/g, '') === rawCorrect
+      );
+      const resolvedCorrectIdx = correctIdxInAll >= 0 ? correctIdxInAll : 0;
+      const correctItemRef = allValidChoices[resolvedCorrectIdx];
+
+      let trimmedRaw = allValidChoices;
+      if (allValidChoices.length > 3) {
+        const distractors = allValidChoices
+          .filter((_, idx) => idx !== resolvedCorrectIdx)
+          .slice(0, 2);
+        const keepSet = new Set([correctItemRef, ...distractors]);
+        trimmedRaw = allValidChoices.filter((c) => keepSet.has(c)).slice(0, 3);
+      }
+
+      const choices = trimmedRaw.map((choice, idx) => ({
+        id: VALID_CHOICE_IDS[idx],
+        text: choice.text!.trim(),
+      }));
+
+      const newCorrectIdx = Math.max(0, trimmedRaw.indexOf(correctItemRef));
+      const mappedCorrect = VALID_CHOICE_IDS[newCorrectIdx] ?? choices[0].id;
 
       const rawCat = (rawQ?.category || '').trim().toLowerCase() as LessonQuestionCategory;
       const category: LessonQuestionCategory = VALID_CATEGORIES.has(rawCat)

@@ -56,6 +56,7 @@ import {
   getPromptTypography,
   useIsLandscape,
 } from './QuestionCardStage';
+import { limitQuestionToMaxChoices } from '../lib/practiceRandomizer';
 import {
   SpellboardPanel,
   checkSpelledAnswer,
@@ -195,7 +196,8 @@ export const LessonModeView: React.FC<LessonModeViewProps> = ({
         sectionIdx,
         section,
       });
-      section.questions.forEach((question, questionIdx) => {
+      section.questions.forEach((rawQuestion, questionIdx) => {
+        const question = limitQuestionToMaxChoices(rawQuestion);
         out.push({
           kind: 'question',
           stepIndex: out.length,
@@ -210,7 +212,7 @@ export const LessonModeView: React.FC<LessonModeViewProps> = ({
   }, [lesson.sections]);
 
   const allQuestions = useMemo(
-    () => lesson.sections.flatMap((s) => s.questions),
+    () => lesson.sections.flatMap((s) => s.questions.map((q) => limitQuestionToMaxChoices(q))),
     [lesson.sections]
   );
 

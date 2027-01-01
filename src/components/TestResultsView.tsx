@@ -6,15 +6,23 @@ import {
   XCircle,
   MinusCircle,
   Eye,
+  Shuffle,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
-import type { ChoiceId, TestDocument } from '../../shared/types';
+import type { ChoiceId, Question, TestDocument, TestMode } from '../../shared/types';
 import { MathText } from './MathText';
 
 interface TestResultsViewProps {
   test: TestDocument;
+  questions: Question[];
+  mode: TestMode;
+  numbersChanged?: boolean;
+  isVaryingNumbers?: boolean;
   answers: Record<string, ChoiceId>;
   onReviewQuestion: (index: number) => void;
   onRetake: () => void;
+  onRetakeWithNewNumbers?: () => void;
   onExitHome: () => void;
 }
 
@@ -22,23 +30,31 @@ type ResultZone = 'actions' | 'list';
 
 export const TestResultsView: React.FC<TestResultsViewProps> = ({
   test,
+  questions,
+  mode,
+  numbersChanged = false,
+  isVaryingNumbers = false,
   answers,
   onReviewQuestion,
   onRetake,
+  onRetakeWithNewNumbers,
   onExitHome,
 }) => {
+  const isPractice = mode === 'practice' && Boolean(onRetakeWithNewNumbers);
+  const actionCount = isPractice ? 4 : 3;
+
   const [zone, setZone] = useState<ResultZone>('actions');
-  const [actionIdx, setActionIdx] = useState(0); // 0 = Retake, 1 = Review Q1, 2 = Home
+  const [actionIdx, setActionIdx] = useState(0);
   const [listIdx, setListIdx] = useState(0);
 
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const total = test.questions.length;
+  const total = questions.length;
   let correct = 0;
   let incorrect = 0;
   let skipped = 0;
 
-  for (const q of test.questions) {
+  for (const q of questions) {
     const picked = answers[q.id];
     if (!picked) skipped++;
     else if (picked === q.correctChoiceId) correct++;
@@ -46,6 +62,10 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
   }
 
   const percent = total > 0 ? Math.round((correct / total) * 100) : 0;
+
+  useEffect(() => {
+    setActionIdx((prev) => Math.min(prev, actionCount - 1));
+  }, [actionCount]);
 
   useEffect(() => {
     if (zone === 'list') {
@@ -69,12 +89,19 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
 
       if (zone === 'actions') {
         if (e.key === 'ArrowLeft') setActionIdx((i) => Math.max(0, i - 1));
-        else if (e.key === 'ArrowRight') setActionIdx((i) => Math.min(2, i + 1));
+        else if (e.key === 'ArrowRight') setActionIdx((i) => Math.min(actionCount - 1, i + 1));
         else if (e.key === 'ArrowDown' && total > 0) setZone('list');
         else if (e.key === 'Enter') {
-          if (actionIdx === 0) onRetake();
-          else if (actionIdx === 1) onReviewQuestion(0);
-          else onExitHome();
+          if (isPractice) {
+            if (actionIdx === 0 && !isVaryingNumbers) onRetakeWithNewNumbers?.();
+            else if (actionIdx === 1) onRetake();
+            else if (actionIdx === 2) onReviewQuestion(0);
+            else if (actionIdx === 3) onExitHome();
+          } else {
+            if (actionIdx === 0) onRetake();
+            else if (actionIdx === 1) onReviewQuestion(0);
+            else onExitHome();
+          }
         }
         return;
       }
@@ -92,7 +119,19 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
 
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [zone, actionIdx, listIdx, total, onRetake, onReviewQuestion, onExitHome]);
+  }, [
+    zone,
+    actionIdx,
+    actionCount,
+    isPractice,
+    isVaryingNumbers,
+    listIdx,
+    total,
+    onRetake,
+    onRetakeWithNewNumbers,
+    onReviewQuestion,
+    onExitHome,
+  ]);
 
   return (
     <div className="min-h-full flex flex-col">
@@ -108,6 +147,20 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div>
+              {mode === 'practice' && (
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span
+                    className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-ink)',
+                    }}
+                  >
+                    <Shuffle size={12} />
+                    {numbersChanged ? 'Practice · New Numbers' : 'Practice · Shuffled Choices'}
+                  </span>
+                </div>
+              )}
               <h1
                 className="text-2xl sm:text-3xl font-bold"
                 style={{ color: 'var(--text-primary)' }}
@@ -160,60 +213,141 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
           </div>
 
           {/* Primary TV-Navigable Actions */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-8">
-            <button
-              type="button"
-              data-focused={zone === 'actions' && actionIdx === 0}
-              onMouseEnter={() => {
-                setZone('actions');
-                setActionIdx(0);
-              }}
-              onClick={onRetake}
-              className="tv-focusable tv-focusable-primary h-13 px-5 rounded-xl font-semibold text-base text-white inline-flex items-center justify-center gap-2 border-2 border-transparent"
-              style={{ backgroundColor: 'var(--accent)' }}
-            >
-              <RotateCcw size={18} />
-              <span>Retake Test</span>
-            </button>
+          {isPractice ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-8">
+              <button
+                type="button"
+                disabled={isVaryingNumbers}
+                data-focused={zone === 'actions' && actionIdx === 0}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(0);
+                }}
+                onClick={() => onRetakeWithNewNumbers?.()}
+                className="tv-focusable tv-focusable-primary h-13 px-4 rounded-xl font-semibold text-sm sm:text-base text-white inline-flex items-center justify-center gap-2 border-2 border-transparent disabled:opacity-70"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                {isVaryingNumbers ? (
+                  <Loader2 size={18} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={18} />
+                )}
+                <span>{isVaryingNumbers ? 'Creating…' : 'New Numbers'}</span>
+              </button>
 
-            <button
-              type="button"
-              data-focused={zone === 'actions' && actionIdx === 1}
-              onMouseEnter={() => {
-                setZone('actions');
-                setActionIdx(1);
-              }}
-              onClick={() => onReviewQuestion(0)}
-              className="tv-focusable h-13 px-5 rounded-xl font-semibold text-base inline-flex items-center justify-center gap-2 border-2"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <Eye size={18} />
-              <span>Review Questions</span>
-            </button>
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 1}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(1);
+                }}
+                onClick={onRetake}
+                className="tv-focusable h-13 px-4 rounded-xl font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-soft-border)',
+                  color: 'var(--accent-ink)',
+                }}
+              >
+                <Shuffle size={18} />
+                <span>Shuffle Again</span>
+              </button>
 
-            <button
-              type="button"
-              data-focused={zone === 'actions' && actionIdx === 2}
-              onMouseEnter={() => {
-                setZone('actions');
-                setActionIdx(2);
-              }}
-              onClick={onExitHome}
-              className="tv-focusable h-13 px-5 rounded-xl font-semibold text-base inline-flex items-center justify-center gap-2 border-2"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ArrowLeft size={18} />
-              <span>Back to Home</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 2}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(2);
+                }}
+                onClick={() => onReviewQuestion(0)}
+                className="tv-focusable h-13 px-4 rounded-xl font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Eye size={18} />
+                <span>Review</span>
+              </button>
+
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 3}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(3);
+                }}
+                onClick={onExitHome}
+                className="tv-focusable h-13 px-4 rounded-xl font-semibold text-sm sm:text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <ArrowLeft size={18} />
+                <span>Home</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-8">
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 0}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(0);
+                }}
+                onClick={onRetake}
+                className="tv-focusable tv-focusable-primary h-13 px-5 rounded-xl font-semibold text-base text-white inline-flex items-center justify-center gap-2 border-2 border-transparent"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <RotateCcw size={18} />
+                <span>Retake Test</span>
+              </button>
+
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 1}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(1);
+                }}
+                onClick={() => onReviewQuestion(0)}
+                className="tv-focusable h-13 px-5 rounded-xl font-semibold text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Eye size={18} />
+                <span>Review Questions</span>
+              </button>
+
+              <button
+                type="button"
+                data-focused={zone === 'actions' && actionIdx === 2}
+                onMouseEnter={() => {
+                  setZone('actions');
+                  setActionIdx(2);
+                }}
+                onClick={onExitHome}
+                className="tv-focusable h-13 px-5 rounded-xl font-semibold text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <ArrowLeft size={18} />
+                <span>Back to Home</span>
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Detailed Question Breakdown */}
@@ -228,7 +362,7 @@ export const TestResultsView: React.FC<TestResultsViewProps> = ({
           </div>
 
           <div className="space-y-2.5">
-            {test.questions.map((q, idx) => {
+            {questions.map((q, idx) => {
               const picked = answers[q.id];
               const isCorrect = picked === q.correctChoiceId;
               const pickedChoice = q.choices.find((c) => c.id === picked);

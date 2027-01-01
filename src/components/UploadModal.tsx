@@ -7,6 +7,7 @@ import {
   RotateCcw,
   ArrowRight,
   Zap,
+  Shuffle,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -24,7 +25,7 @@ interface UploadModalProps {
   settings: AppSettings;
   onClose: () => void;
   onTestSaved: (test: TestDocument) => void;
-  onLaunchTest: (testId: string, launchMode: TestMode) => void;
+  onLaunchTest: (testId: string, launchMode: TestMode, varyNumbers?: boolean) => void;
 }
 
 type UploadStage = 'idle' | 'parsing' | 'review' | 'error';
@@ -90,6 +91,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [syntheticCount, setSyntheticCount] = useState(0);
   const [editableTitle, setEditableTitle] = useState('');
   const [launchMode, setLaunchMode] = useState<TestMode>(settings.defaultMode);
+  const [varyNumbersOnStart, setVaryNumbersOnStart] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const startedFileRef = useRef<File | null>(null);
@@ -102,6 +104,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       startedFileRef.current = null;
+      setVaryNumbersOnStart(false);
       return;
     }
 
@@ -274,7 +277,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     if (finalTitle !== savedTest.title) {
       onTestSaved({ ...savedTest, title: finalTitle });
     }
-    onLaunchTest(savedTest.id, launchMode);
+    onLaunchTest(savedTest.id, launchMode, launchMode === 'practice' && varyNumbersOnStart);
   };
 
   const parsingLabel =
@@ -586,6 +589,35 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                       </span>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {launchMode === 'practice' && (
+                <div
+                  className="rounded-xl border px-3.5 py-3 space-y-2"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent-soft-border)',
+                  }}
+                >
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <span
+                      className="text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
+                      style={{ color: 'var(--accent-ink)' }}
+                    >
+                      <Shuffle size={14} />
+                      <span>Change numbers for practice</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={varyNumbersOnStart}
+                      onChange={(e) => setVaryNumbersOnStart(e.target.checked)}
+                      className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    />
+                  </label>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Answer choices are always randomized into a new order in Practice mode.
+                  </p>
                 </div>
               )}
 

@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parsePdfWithGemini } from './geminiParser.ts';
 import { cleanWorksheetWithGemini } from './worksheetCleaner.ts';
 import { generateLessonWithGemini } from './lessonGenerator.ts';
-import type { GeminiModelId, LessonType } from '../shared/types.ts';
+import { varyTestWithGemini } from './testVariator.ts';
+import type { GeminiModelId, LessonType, Question } from '../shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -381,6 +382,67 @@ app.post('/api/parse-pdf', upload.single('file'), async (req, res) => {
     res.status(500).json({
       error: "We couldn't finish reading that PDF. Please try again.",
       code: 'PARSE_FAILED',
+    });
+  }
+});
+
+app.post('/api/vary-test', async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!apiKey) {
+      res.status(500).json({
+        error: 'Number variation is not enabled in local preview without an API key.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      title?: string;
+      subject?: string;
+      questions?: Question[];
+      previousPrompts?: Array<{ id: string; prompt: string }>;
+      model?: GeminiModelId;
+    };
+
+    if (!body || !Array.isArray(body.questions) || body.questions.length === 0) {
+      res.status(400).json({ error: 'Please include test questions to vary.' });
+      return;
+    }
+
+    const result = await varyTestWithGemini({
+      title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'Practice Test',
+      subject: typeof body.subject === 'string' ? body.subject.trim() : undefined,
+      questions: body.questions.slice(0, 60),
+      previousPrompts: Array.isArray(body.previousPrompts)
+        ? body.previousPrompts.slice(0, 60)
+        : [],
+      apiKey,
+      preferredModel: ALLOWED_MODELS.has(body.model as GeminiModelId)
+        ? body.model
+        : undefined,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (/503|high demand|unavailable|overloaded/i.test(raw)) {
+      res.status(503).json({
+        error: 'The AI helper is briefly busy right now. Please try again in a moment.',
+        code: 'HIGH_DEMAND',
+      });
+      return;
+    }
+    if (/429|quota|rate limit|resource_exhausted/i.test(raw)) {
+      res.status(429).json({
+        error: 'Too many requests at once. Wait a few seconds and try again.',
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "We couldn't generate new numbers right now. Please try again.",
+      code: 'VARY_FAILED',
     });
   }
 });
